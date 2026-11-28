@@ -25,13 +25,6 @@ const RANGES = [
   ["month", "Mois"],
 ];
 
-const MEMORY_RANGES = [
-  ["day", "Jour"],
-  ["week", "Semaine"],
-  ["month", "Mois"],
-  ["all", "Démarrage"],
-];
-
 const ENERGY_VIEWS = [
   ["day", "Jour"],
   ["week", "Semaine"],
@@ -61,8 +54,6 @@ let roomId = readPref("stats.room", null);
 let data = null;
 let loading = false;
 let requestId = 0;
-let memoryRequestId = 0;
-let memoryRange = readPref("stats.memoryRange", "day");
 let energyView = readPref("stats.energyView", "month");
 let energyMonth = Number(readPref("stats.energyMonth", new Date().getMonth() + 1));
 let energyDay = readPref("stats.energyDay", todayIso());
@@ -119,9 +110,6 @@ export default {
         <div id="statsContent">
           <div class="boot" style="min-height:240px"><span class="spinner"></span><p>Chargement des mesures…</p></div>
         </div>
-
-        <div id="statsMemory" class="mt-2"></div>
-
         <div id="energyContent" class="mt-2"></div>
       </div>
     `;
@@ -205,7 +193,6 @@ async function load() {
     if (id !== requestId) return;
     data = payload;
     paint();
-    await loadMemory();
   } catch (err) {
     if (id !== requestId) return;
     host.innerHTML = `<div class="card card-pad">
@@ -217,83 +204,6 @@ async function load() {
   } finally {
     loading = false;
   }
-}
-
-async function loadMemory() {
-  const host = root?.querySelector("#statsMemory");
-  if (!host) return;
-  const id = ++memoryRequestId;
-  host.innerHTML = `<div class="boot" style="min-height:140px"><span class="spinner"></span><p>Chargement de la mémoire…</p></div>`;
-  try {
-    const payload = await get(`/api/stats/memory${query({ range: memoryRange, date: anchor })}`);
-    if (id !== memoryRequestId) return;
-    paintMemory(payload);
-  } catch (err) {
-    if (id !== memoryRequestId) return;
-    host.innerHTML = `<div class="card card-pad">
-      <div class="hint is-bad">${escapeHtml(err.message)}</div>
-    </div>`;
-  }
-}
-
-function paintMemory(payload) {
-  const host = root?.querySelector("#statsMemory");
-  if (!host || !payload) return;
-  const samples = payload.samples || [];
-  const last = samples[samples.length - 1] || {};
-  // La mémoire d'eCasa (RSS processus) est la série principale ; la RAM
-  // système (%%) vient en second sur un second axe.
-  const series = [
-    { key: "rss", label: "eCasa (Mo)", color: "var(--warm)", values: samples.map((s) => s.rss_mb) },
-    { key: "percent", label: "RAM système (%)", color: "var(--primary)", values: samples.map((s) => s.percent), y2: true },
-  ];
-  const rangeLabel = {
-    day: "jour",
-    week: "semaine",
-    month: "mois",
-    all: "depuis le démarrage",
-  }[payload.range] || payload.range;
-  const period = payload.start && payload.end ? `${payload.start} → ${payload.end}` : "toute l'historique";
-  host.innerHTML = `
-    <div class="card mt-2">
-      <div class="card-head">
-        <div>
-          <div class="card-title">${icon("server", 18)} Mémoire eCasa</div>
-          <div class="card-sub">Relevé horaire (${rangeLabel}) · ${period}</div>
-        </div>
-        <div class="segmented" id="statsMemoryRange">
-          ${MEMORY_RANGES.map(([key, label]) => `<button type="button" data-mrange="${key}" class="${key === payload.range ? "is-active" : ""}">${label}</button>`).join("")}
-        </div>
-      </div>
-      <div class="card-body">
-        <div style="margin-top:12px">
-          ${lineChart({
-            series,
-            labels: samples.map((s) => (s.ts || "").slice(11, 16)),
-            height: 220,
-            unit: "%",
-          })}
-          ${chartLegend(series)}
-        </div>
-        <div class="kpi-grid mt-2">
-          ${kpi("server", "eCasa (actuelle)", last.rss_mb != null ? `${last.rss_mb} Mo` : "—")}
-          ${kpi("memory", "RAM système", last.percent != null ? `${last.percent} %` : "—")}
-          ${kpi("history", "Relevés", samples.length)}
-        </div>
-      </div>
-    </div>
-  `;
-
-  host.querySelectorAll("[data-mrange]").forEach((button) => {
-    button.addEventListener("click", () => {
-      memoryRange = button.dataset.mrange;
-      writePref("stats.memoryRange", memoryRange);
-      host.querySelectorAll("[data-mrange]").forEach((item) => {
-        item.classList.toggle("is-active", item.dataset.mrange === memoryRange);
-      });
-      loadMemory();
-    });
-  });
 }
 
 function paint() {

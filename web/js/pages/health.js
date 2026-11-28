@@ -62,12 +62,13 @@ async function load() {
     if (id !== requestId) return;
     // Métriques CPU (60 points) et Tailscale sont facultatives : un échec
     // sur l'un d'eux ne doit pas masquer le reste de la page.
-    const [state, tailscale] = await Promise.all([
+    const [state, tailscale, memory] = await Promise.all([
       get("/api/state").catch(() => null),
       get("/api/tailscale/status").catch(() => null),
+      get("/api/stats/memory?range=all").catch(() => null),
     ]);
     if (id !== requestId) return;
-    paint(health, state?.cpu, tailscale, health.network);
+    paint(health, state?.cpu, tailscale, health.network, memory);
   } catch (err) {
     if (id !== requestId) return;
     host.innerHTML = `<div class="card card-pad">
@@ -78,7 +79,7 @@ async function load() {
   }
 }
 
-function paint(health, cpu, tailscale, network) {
+function paint(health, cpu, tailscale, network, memory) {
   const host = root?.querySelector("#healthContent");
   if (!host || !health) return;
 
@@ -96,6 +97,7 @@ function paint(health, cpu, tailscale, network) {
   host.innerHTML = `
     ${cardApp(app, network)}
     ${cardSystem(system, cpu)}
+    ${cardMemory(memory)}
     ${cardPower(power)}
     ${cardServices(engine, pronote, atlantic)}
     ${cardStorage(storage)}
@@ -182,6 +184,31 @@ function cardSystem(system, cpu) {
   );
 }
 
+function cardMemory(memory) {
+  if (!memory) return "";
+  const samples = memory.samples || [];
+  const last = samples[samples.length - 1] || {};
+  const series = [
+    { key: "rss", label: "eCasa (Mo)", color: "var(--warm)", values: samples.map((s) => s.rss_mb) },
+    { key: "percent", label: "RAM système (%)", color: "var(--primary)", values: samples.map((s) => s.percent), y2: true },
+  ];
+  return cardShell(
+    "server",
+    "Mémoire eCasa",
+    "Relevé horaire depuis le démarrage",
+    "",
+    `<div style=\"margin-top:12px\">
+      ${lineChart({ series, labels: samples.map((s) => (s.ts || "").slice(11, 16)), height: 220, unit: "%" })}
+      ${chartLegend(series)}
+    </div>
+    <div class="kpi-grid mt-2">
+      ${kpi("server", "eCasa (actuelle)", last.rss_mb != null ? `${last.rss_mb} Mo` : "—")}
+      ${kpi("memory", "RAM système", last.percent != null ? `${last.percent} %` : "—")}
+      ${kpi("history", "Relevés", samples.length)}
+    </div>`
+  );
+}
+
 function cardPower(power) {
   if (!power.supported) {
     return cardShell(
@@ -194,18 +221,20 @@ function cardPower(power) {
   }
   const incidents = Array.isArray(power.incidents) ? power.incidents : [];
   const alert = Boolean(power.undervoltage_history);
+  const hint = alert
+    ? `<p class="hint is-bad">Historique de sous-tension détecté : vérifie l'alimentation (chargeur/câble) du serveur.</p>`
+    : "";
+  const incidentsHtml = incidents.length
+    ? `<ul class="hint mt-1">${incidents.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`
+    : `<p class="hint is-ok">${alert ? "Aucun incident actif, mais un historique existe." : "Aucun incident signalé."}</p>`;
   return cardShell(
     "zap",
     "Alimentation",
     `Lecture brute : ${power.raw ?? "—"}`,
     `<span class="pill ${power.ok && !alert ? "pill-ok" : "pill-warn"}">${power.ok && !alert ? "Normal" : "Attention"}</span>`,
-    `${alert ? `<p class="hint is-bad">Historique de sous-tension détecté : vérifie l'alimentation (chargeur/câble) du serveur.</p>` : ""}
-    ${incidents.length
-      ? `<ul class="hint mt-1">${incidents.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`
-      : `<p class="hint is-ok">${alert ? "Aucun incident actif, mais un historique existe." : "Aucun incident signalé."}</p>`}`
+    `${hint}${incidentsHtml}`
   );
 }
-
 function cardServices(engine, pronote, atlantic) {
   const running = Boolean(engine.running);
   const expires = atlantic.expires_in_secondes;
