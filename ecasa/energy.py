@@ -202,13 +202,6 @@ class EnergyService:
             try:
                 chunk = self._fetch(base, pdl, token, chunk_start, chunk_end)
             except EnergyError as err:
-                # Une 404 Enedis signifie que le PDL/URL configuré est invalide :
-                # ce n'est pas une erreur transitoire, pas de retry ni de cache
-                # d'erreur. On signale l'erreur mais on continue avec les
-                # données locales disponibles.
-                if isinstance(err, EnergyHTTPError) and err.code == 404:
-                    errors.append(err)
-                    continue
                 with self._lock:
                     self._errors[error_key] = (time.time(), str(err))
                 errors.append(err)
