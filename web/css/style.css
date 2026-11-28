@@ -344,6 +344,10 @@ svg {
   position: relative;
   touch-action: manipulation;
 }
+.status-dot .dot,
+.status-dot .status-label {
+  pointer-events: none;
+}
 
 .status-dot::before {
   content: "";
