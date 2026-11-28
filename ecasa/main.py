@@ -4047,28 +4047,36 @@ class Handler(BaseHTTPRequestHandler):
             # Un relevé par heure, conservé comme tout l'historique
             # (``history_days``, 180 jours par défaut) : permet de détecter
             # une fuite mémoire sur plusieurs jours.
+            # range=all retourne tout l'historique disponible (depuis le
+            # démarrage, sans filtre de date).
             query = parse_qs(urlparse(self.path).query)
             range_name = (query.get("range") or ["day"])[0]
-            if range_name not in RANGES:
-                self._json(400, {"error": "Période invalide (day, week ou month)"})
+            if range_name not in (*RANGES, "all"):
+                self._json(400, {"error": "Période invalide (day, week, month ou all)"})
                 return
-            anchor = parse_anchor((query.get("date") or [""])[0])
-            today = datetime.now().date()
-            if anchor > today:
-                anchor = today
-            start_date, end_date = period_bounds(range_name, anchor)
-            now = datetime.now()
-            end_dt = min(datetime.combine(end_date, time(23, 59, 59)), now)
-            start_dt = datetime.combine(start_date, time.min)
-            rows = app.store.samples(0, start_dt, end_dt)
+            if range_name == "all":
+                rows = app.store.samples(0)
+                start = end = None
+            else:
+                anchor = parse_anchor((query.get("date") or [""])[0])
+                today = datetime.now().date()
+                if anchor > today:
+                    anchor = today
+                start_date, end_date = period_bounds(range_name, anchor)
+                now = datetime.now()
+                end_dt = min(datetime.combine(end_date, time(23, 59, 59)), now)
+                start_dt = datetime.combine(start_date, time.min)
+                rows = app.store.samples(0, start_dt, end_dt)
+                start = start_date.isoformat()
+                end = end_date.isoformat()
             self._json(
                 200,
                 {
                     "device_id": 0,
-                    "device_name": "Mémoire système",
+                    "device_name": "Mémoire eCasa",
                     "range": range_name,
-                    "start": start_date.isoformat(),
-                    "end": end_date.isoformat(),
+                    "start": start,
+                    "end": end,
                     "samples": [
                         {
                             "ts": row["ts"],

@@ -25,6 +25,13 @@ const RANGES = [
   ["month", "Mois"],
 ];
 
+const MEMORY_RANGES = [
+  ["day", "Jour"],
+  ["week", "Semaine"],
+  ["month", "Mois"],
+  ["all", "Démarrage"],
+];
+
 const ENERGY_VIEWS = [
   ["day", "Jour"],
   ["week", "Semaine"],
@@ -55,6 +62,7 @@ let data = null;
 let loading = false;
 let requestId = 0;
 let memoryRequestId = 0;
+let memoryRange = readPref("stats.memoryRange", "day");
 let energyView = readPref("stats.energyView", "month");
 let energyMonth = Number(readPref("stats.energyMonth", new Date().getMonth() + 1));
 let energyDay = readPref("stats.energyDay", todayIso());
@@ -217,7 +225,7 @@ async function loadMemory() {
   const id = ++memoryRequestId;
   host.innerHTML = `<div class="boot" style="min-height:140px"><span class="spinner"></span><p>Chargement de la mémoire…</p></div>`;
   try {
-    const payload = await get(`/api/stats/memory${query({ range, date: anchor })}`);
+    const payload = await get(`/api/stats/memory${query({ range: memoryRange, date: anchor })}`);
     if (id !== memoryRequestId) return;
     paintMemory(payload);
   } catch (err) {
@@ -233,17 +241,28 @@ function paintMemory(payload) {
   if (!host || !payload) return;
   const samples = payload.samples || [];
   const last = samples[samples.length - 1] || {};
+  // La mémoire d'eCasa (RSS processus) est la série principale ; la RAM
+  // système (%%) vient en second sur un second axe.
   const series = [
-    { key: "percent", label: "RAM système (%)", color: "var(--primary)", values: samples.map((s) => s.percent) },
-    { key: "rss", label: "RSS processus (Mo)", color: "var(--warm)", values: samples.map((s) => s.rss_mb), y2: true },
+    { key: "rss", label: "eCasa (Mo)", color: "var(--warm)", values: samples.map((s) => s.rss_mb) },
+    { key: "percent", label: "RAM système (%)", color: "var(--primary)", values: samples.map((s) => s.percent), y2: true },
   ];
-  const rangeLabel = { day: "jour", week: "semaine", month: "mois" }[payload.range] || payload.range;
+  const rangeLabel = {
+    day: "jour",
+    week: "semaine",
+    month: "mois",
+    all: "depuis le démarrage",
+  }[payload.range] || payload.range;
+  const period = payload.start && payload.end ? `${payload.start} → ${payload.end}` : "toute l'historique";
   host.innerHTML = `
     <div class="card mt-2">
       <div class="card-head">
         <div>
-          <div class="card-title">${icon("server", 18)} Mémoire système</div>
-          <div class="card-sub">Relevé horaire (${rangeLabel}) · ${payload.start} → ${payload.end}</div>
+          <div class="card-title">${icon("server", 18)} Mémoire eCasa</div>
+          <div class="card-sub">Relevé horaire (${rangeLabel}) · ${period}</div>
+        </div>
+        <div class="segmented" id="statsMemoryRange">
+          ${MEMORY_RANGES.map(([key, label]) => `<button type="button" data-mrange="${key}" class="${key === payload.range ? "is-active" : ""}">${label}</button>`).join("")}
         </div>
       </div>
       <div class="card-body">
@@ -257,13 +276,24 @@ function paintMemory(payload) {
           ${chartLegend(series)}
         </div>
         <div class="kpi-grid mt-2">
-          ${kpi("memory", "RAM actuelle", last.percent != null ? `${last.percent} %` : "—")}
-          ${kpi("server", "RSS processus", last.rss_mb != null ? `${last.rss_mb} Mo` : "—")}
+          ${kpi("server", "eCasa (actuelle)", last.rss_mb != null ? `${last.rss_mb} Mo` : "—")}
+          ${kpi("memory", "RAM système", last.percent != null ? `${last.percent} %` : "—")}
           ${kpi("history", "Relevés", samples.length)}
         </div>
       </div>
     </div>
   `;
+
+  host.querySelectorAll("[data-mrange]").forEach((button) => {
+    button.addEventListener("click", () => {
+      memoryRange = button.dataset.mrange;
+      writePref("stats.memoryRange", memoryRange);
+      host.querySelectorAll("[data-mrange]").forEach((item) => {
+        item.classList.toggle("is-active", item.dataset.mrange === memoryRange);
+      });
+      loadMemory();
+    });
+  });
 }
 
 function paint() {

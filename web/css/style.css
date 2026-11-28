@@ -2393,6 +2393,19 @@ a.pill-model-link:focus-visible {
   color: var(--muted);
 }
 
+/* Valeurs longues (URL LAN, etc.) : petite police et retour à la ligne
+   pour ne pas déborder de la carte sur mobile. */
+.kpi .k-value.url {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: normal;
+  line-height: 1.25;
+  overflow-wrap: break-word;
+  word-break: break-all;
+  max-width: 100%;
+  display: block;
+}
+
 .chart-wrap {
   position: relative;
   width: 100%;

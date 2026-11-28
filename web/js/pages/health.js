@@ -104,10 +104,10 @@ function paint(health, cpu, tailscale, network) {
   `;
 }
 
-function kpi(iconName, label, value, sub = "") {
+function kpi(iconName, label, value, sub = "", cls = "") {
   return `<div class="kpi">
     <div class="k-label">${icon(iconName, 14)} ${escapeHtml(label)}</div>
-    <div class="k-value">${escapeHtml(value)}</div>
+    <div class="k-value ${cls}">${escapeHtml(value)}</div>
     ${sub ? `<div class="k-sub">${escapeHtml(sub)}</div>` : ""}
   </div>`;
 }
@@ -139,7 +139,7 @@ function cardApp(app, network) {
       ${kpi("history", "Uptime", app.uptime != null ? uptime(app.uptime) : "—", `${fmtNumber(app.uptime ?? 0)} s`)}
       ${kpi("clock", "Démarrée à", fmtDateTime(app.started_at))}
       ${kpi("server", "PID", app.pid ?? "—")}
-      ${kpi("wifi", "Adresse LAN", lan)}
+      ${kpi("wifi", "Adresse LAN", lan, "", "url")}
     </div>`
   );
 }
