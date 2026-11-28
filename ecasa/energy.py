@@ -172,11 +172,10 @@ class EnergyService:
                 if moment >= refresh_from or moment.isoformat() not in values
             }
         else:
-            wanted = {
-                moment
-                for moment in window
-                if moment.isoformat() not in values
-            }
+            # Pas d'appel réseau au chargement de la page : seules les données
+            # déjà en cache (disque) sont utilisées. L'API fournisseur n'est
+            # contactée que lors d'un refresh manuel (bouton) ou nocturne.
+            wanted = set()
         # Données journalières dispo à J-1 ; évite les requêtes invalides (ex. dateFin=today).
         if self._fetcher is _http_json:
             wanted = {d for d in wanted if d < date.today()}
