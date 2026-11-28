@@ -30,7 +30,7 @@ import time
 import zipfile
 from base64 import b64decode
 from binascii import Error as Base64Error
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time as dtime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -4064,8 +4064,8 @@ class Handler(BaseHTTPRequestHandler):
                     anchor = today
                 start_date, end_date = period_bounds(range_name, anchor)
                 now = datetime.now()
-                end_dt = min(datetime.combine(end_date, time(23, 59, 59)), now)
-                start_dt = datetime.combine(start_date, time.min)
+                end_dt = min(datetime.combine(end_date, dtime(23, 59, 59)), now)
+                start_dt = datetime.combine(start_date, dtime.min)
                 rows = app.store.samples(0, start_dt, end_dt)
                 start = start_date.isoformat()
                 end = end_date.isoformat()
