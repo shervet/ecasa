@@ -198,7 +198,7 @@ function cardMemory(memory) {
     "Relevé horaire depuis le démarrage",
     "",
     `<div style=\"margin-top:12px\">
-      ${lineChart({ series, labels: samples.map((s) => (s.ts || "").slice(11, 16)), height: 300, unit: "Mo", unit2: "%" })}
+      ${lineChart({ series, labels: samples.map((s) => (s.ts || "").slice(11, 16)), height: 420, unit: "Mo", unit2: "%" })}
       ${chartLegend(series)}
     </div>
     <div class="kpi-grid mt-2">
