@@ -202,6 +202,13 @@ class EnergyService:
             try:
                 chunk = self._fetch(base, pdl, token, chunk_start, chunk_end)
             except EnergyError as err:
+                # Une 404 Enedis signifie que le PDL/URL configuré est invalide :
+                # ce n'est pas une erreur transitoire, pas de retry ni de cache
+                # d'erreur. On signale l'erreur mais on continue avec les
+                # données locales disponibles.
+                if isinstance(err, EnergyHTTPError) and err.code == 404:
+                    errors.append(err)
+                    continue
                 with self._lock:
                     self._errors[error_key] = (time.time(), str(err))
                 errors.append(err)
@@ -1862,6 +1869,11 @@ def _http_json(url: str, headers: dict, timeout: int = 20) -> dict:
                 message += f" ({detail[:120].strip()})"
         else:
             message = f"Fournisseur d'énergie HTTP {err.code}"
+            if err.code == 404:
+                message += (
+                    " : ressource Enedis introuvable. "
+                    "Vérifiez le PDL (med_pdl) et l'URL (med_url) dans la configuration."
+                )
             if detail:
                 message += f" : {detail}"
         raise EnergyHTTPError(message, err.code) from err
