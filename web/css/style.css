@@ -331,9 +331,9 @@ svg {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 11px;
+  min-width: 56px;
+  min-height: 56px;
+  padding: 0 14px;
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
   background: var(--surface);
@@ -342,6 +342,7 @@ svg {
   font-weight: 600;
   transition: border-color 0.2s, background 0.2s;
   position: relative;
+  touch-action: manipulation;
 }
 
 .status-dot::before {

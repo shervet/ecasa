@@ -50,56 +50,102 @@ export function computeLabelStep({
 
 /**
  * Courbes multi-séries.
- * series: [{ key, label, color, values: (number|null)[], dashed?, area? }]
+ * series: [{ key, label, color, values: (number|null)[], dashed?, area?, y2? }]
+ *   y2: true => tracé sur l'axe droit (secondes unites, ex. °C vs %)
+ * unit: unite axe gauche
+ * unit2: unite axe droit (par défaut egale a unit)
  */
 export function lineChart({
   series = [],
   labels = [],
   height = 240,
   unit = "°C",
+  unit2 = null,
   yMin = null,
   yMax = null,
+  y2Min = null,
+  y2Max = null,
   showPoints = false,
 } = {}) {
   const visible = series.filter((item) => Array.isArray(item.values) && item.values.length);
-  const all = visible.flatMap((item) => item.values).filter((value) => Number.isFinite(value));
 
-  if (!all.length) {
+  const y1Series = visible.filter((item) => item.y2 !== true);
+  const y2Series = visible.filter((item) => item.y2 === true);
+
+  const all1 = y1Series.flatMap((item) => item.values).filter((value) => Number.isFinite(value));
+  const all2 = y2Series.flatMap((item) => item.values).filter((value) => Number.isFinite(value));
+
+  if (!all1.length && !all2.length) {
     return `<div class="empty" style="padding:28px 12px">
       <p>Aucune mesure sur cette période.</p>
     </div>`;
   }
 
   const H = height;
-  const M_right = 14;
+  const M_right = y2Series.length ? 42 : 14;
   const innerW = W - M.left - M_right;
   const innerH = H - M.top - M.bottom;
 
-  let min = yMin === null ? Math.min(...all) : yMin;
-  let max = yMax === null ? Math.max(...all) : yMax;
-  if (max - min < 2) {
-    const center = (max + min) / 2;
-    min = center - 1;
-    max = center + 1;
+  // --- axe gauche (y1) ---
+  let hasY1 = all1.length > 0;
+  let min1 = hasY1 ? (yMin === null ? Math.min(...all1) : yMin) : 0;
+  let max1 = hasY1 ? (yMax === null ? Math.max(...all1) : yMax) : 1;
+  if (hasY1) {
+    if (max1 - min1 < 2) {
+      const center = (max1 + min1) / 2;
+      min1 = center - 1;
+      max1 = center + 1;
+    }
+    const padding = (max1 - min1) * 0.12;
+    min1 -= padding;
+    max1 += padding;
   }
-  const padding = (max - min) * 0.12;
-  min -= padding;
-  max += padding;
+  const y1 = (value) => M.top + innerH - ((value - min1) / (max1 - min1)) * innerH;
+
+  // --- axe droit (y2) ---
+  let hasY2 = all2.length > 0;
+  let min2 = hasY2 ? (y2Min === null ? Math.min(...all2) : y2Min) : 0;
+  let max2 = hasY2 ? (y2Max === null ? Math.max(...all2) : y2Max) : 1;
+  if (hasY2) {
+    if (max2 - min2 < 2) {
+      const center = (max2 + min2) / 2;
+      min2 = center - 1;
+      max2 = center + 1;
+    }
+    const padding = (max2 - min2) * 0.12;
+    min2 -= padding;
+    max2 += padding;
+  }
+  const y2 = (value) => M.top + innerH - ((value - min2) / (max2 - min2)) * innerH;
+
+  const unitRight = unit2 || unit;
 
   const count = Math.max(labels.length, ...visible.map((item) => item.values.length), 2);
   const x = (index) => M.left + (innerW * index) / Math.max(1, count - 1);
-  const y = (value) => M.top + innerH - ((value - min) / (max - min)) * innerH;
 
   const gridCount = 4;
   let grid = "";
-  for (let i = 0; i <= gridCount; i += 1) {
-    const value = min + ((max - min) * i) / gridCount;
-    const py = y(value);
-    grid += `<line x1="${M.left}" y1="${py.toFixed(1)}" x2="${W - M_right}" y2="${py.toFixed(1)}" stroke="var(--line)" stroke-width="1" stroke-dasharray="${i === 0 ? "0" : "3 5"}" opacity="0.8"/>`;
-    grid += `<text x="${M.left - 8}" y="${(py + 3.5).toFixed(1)}" text-anchor="end" font-size="${primaryFont}" fill="var(--faint)">${fmtNumber(value, Number.isInteger(value) ? 0 : 1)}</text>`;
+
+  // Graduations et labels axe gauche
+  if (hasY1) {
+    for (let i = 0; i <= gridCount; i += 1) {
+      const value = min1 + ((max1 - min1) * i) / gridCount;
+      const py = y1(value);
+      grid += `<line x1="${M.left}" y1="${py.toFixed(1)}" x2="${W - M_right}" y2="${py.toFixed(1)}" stroke="var(--line)" stroke-width="1" stroke-dasharray="${i === 0 ? "0" : "3 5"}" opacity="0.8"/>`;
+      grid += `<text x="${M.left - 8}" y="${(py + 3.5).toFixed(1)}" text-anchor="end" font-size="${primaryFont}" fill="var(--faint)">${fmtNumber(value, Number.isInteger(value) ? 0 : 1)}</text>`;
+    }
+    grid += `<text x="${M.left - 8}" y="${Math.round(primaryFont * 0.8) + 2}" text-anchor="end" font-size="${primaryFont}" fill="var(--faint)">${unit}</text>`;
   }
-  // Étiquette d'unité au-dessus de la graduation du haut
-  grid += `<text x="${M.left - 8}" y="${Math.round(primaryFont * 0.8) + 2}" text-anchor="end" font-size="${primaryFont}" fill="var(--faint)">${unit}</text>`;
+
+  // Graduations et labels axe droit
+  if (hasY2) {
+    const rightX = W - M_right + 6;
+    for (let i = 0; i <= gridCount; i += 1) {
+      const value = min2 + ((max2 - min2) * i) / gridCount;
+      const py = y2(value);
+      grid += `<text x="${rightX}" y="${(py + 3.5).toFixed(1)}" text-anchor="start" font-size="${primaryFont}" fill="var(--faint)">${fmtNumber(value, Number.isInteger(value) ? 0 : 1)}${unitRight}</text>`;
+    }
+  }
 
   const step = computeLabelStep({
     count,
@@ -129,28 +175,25 @@ export function lineChart({
 
   for (const item of visible) {
     const color = item.color || "var(--primary)";
+    const useY2 = item.y2 === true;
+    const yf = useY2 ? y2 : y1;
 
-    // Un seul tracé continu par série : les tranches sans mesure sont
-    // traversées au lieu de couper la courbe en segments d'un point. En vue
-    // jour (96 tranches de 15 min, beaucoup vides), c'est ce qui redonne la
-    // même ligne qu'en semaine / mois au lieu d'une série de mini-barres.
     const drawn = [];
     item.values.forEach((value, index) => {
-      if (Number.isFinite(value)) drawn.push({ x: x(index), y: y(value) });
+      if (Number.isFinite(value)) drawn.push({ x: x(index), y: yf(value) });
     });
 
     if (!drawn.length) continue;
 
     if (drawn.length === 1) {
-      // Série réduite à une seule mesure : un point reste visible.
       points += `<circle cx="${drawn[0].x.toFixed(1)}" cy="${drawn[0].y.toFixed(1)}" r="2.8" fill="${color}" data-series="${escapeHtml(item.key)}" class="chart-series"/>`;
       continue;
     }
 
-    if (item.area !== false && item.key === visible[0]?.key) {
+    if (item.area !== false && item.key === visible[0]?.key && !useY2) {
       const first = drawn[0].x.toFixed(1);
       const last = drawn[drawn.length - 1].x.toFixed(1);
-      const base = y(Math.max(min, Math.min(max, min)));
+      const base = y1(Math.max(min1, Math.min(max1, min1)));
       paths += `<path d="M ${first} ${base} L ${drawn.map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" L ")} L ${last} ${base} Z" fill="${color}" opacity="0.09" data-series="${escapeHtml(item.key)}" class="chart-series"/>`;
     }
 

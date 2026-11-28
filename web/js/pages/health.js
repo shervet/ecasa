@@ -162,7 +162,7 @@ function cardSystem(system, cpu) {
     `Uptime hôte ${system.uptime != null ? uptime(system.uptime) : "—"}`,
     "",
     `<div style="margin-bottom:12px">
-      ${lineChart({ series, labels: ts.map((t) => fmtTime(t)), height: 220, unit: "%" })}
+      ${lineChart({ series, labels: ts.map((t) => fmtTime(t)), height: 220, unit: "%", unit2: "°C" })}
       ${chartLegend(series)}
     </div>
     <div class="kpi-grid">
