@@ -67,7 +67,7 @@ async function load() {
       get("/api/tailscale/status").catch(() => null),
     ]);
     if (id !== requestId) return;
-    paint(health, state?.cpu, tailscale);
+    paint(health, state?.cpu, tailscale, health.network);
   } catch (err) {
     if (id !== requestId) return;
     host.innerHTML = `<div class="card card-pad">
@@ -78,7 +78,7 @@ async function load() {
   }
 }
 
-function paint(health, cpu, tailscale) {
+function paint(health, cpu, tailscale, network) {
   const host = root?.querySelector("#healthContent");
   if (!host || !health) return;
 
@@ -94,7 +94,7 @@ function paint(health, cpu, tailscale) {
   const update = health.update || {};
 
   host.innerHTML = `
-    ${cardApp(app)}
+    ${cardApp(app, network)}
     ${cardSystem(system, cpu)}
     ${cardPower(power)}
     ${cardServices(engine, pronote, atlantic)}
@@ -125,8 +125,10 @@ function cardShell(iconName, title, sub, pill, body) {
   </div>`;
 }
 
-function cardApp(app) {
+function cardApp(app, network) {
   const mock = Boolean(app.mock);
+  const urls = Array.isArray(network?.urls) ? network.urls : [];
+  const lan = urls[0] || "—";
   return cardShell(
     "server",
     "Application",
@@ -137,6 +139,7 @@ function cardApp(app) {
       ${kpi("history", "Uptime", app.uptime != null ? uptime(app.uptime) : "—", `${fmtNumber(app.uptime ?? 0)} s`)}
       ${kpi("clock", "Démarrée à", fmtDateTime(app.started_at))}
       ${kpi("server", "PID", app.pid ?? "—")}
+      ${kpi("wifi", "Adresse LAN", lan)}
     </div>`
   );
 }

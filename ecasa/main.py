@@ -78,7 +78,13 @@ from .pronote import (
 from .school_calendar import SchoolCalendar, normalize_zone
 from . import heating_curve
 from .schedule import MODE_LABELS, MODES, WEEKDAY_NAMES, find_slot, week_type
-from .stats import RANGES, annual_temperature, build_stats, parse_anchor
+from .stats import (  # noqa: E402
+    RANGES,
+    annual_temperature,
+    build_stats,
+    parse_anchor,
+    period_bounds,
+)
 from .storage import MemoryStore, dumps
 from .weather import WeatherError, WeatherService
 from .wiser import MockWiserClient, WiserClient, WiserError
@@ -3470,6 +3476,11 @@ def health_snapshot(app, config: dict) -> dict:
             "disk": _disk_info(),
             "cpu_temp": _read_cpu_temp(),
         },
+        "network": {
+            "host": str(config.get("host", "0.0.0.0")),
+            "port": int(config.get("port", 8780)),
+            "urls": network_urls(config),
+        },
         "power": power_status_snapshot(),
         "services": _services_health_snapshot(app, config),
         "storage": app.store.storage_info(),
@@ -4029,6 +4040,45 @@ class Handler(BaseHTTPRequestHandler):
                 app.store, app.weather, rooms, load_config()
             )
             self._json(200, payload)
+            return
+
+        if method == "GET" and path == "/api/stats/memory":
+            # Courbe d'utilisation de la mémoire (appareil virtuel id 0).
+            # Un relevé par heure, conservé comme tout l'historique
+            # (``history_days``, 180 jours par défaut) : permet de détecter
+            # une fuite mémoire sur plusieurs jours.
+            query = parse_qs(urlparse(self.path).query)
+            range_name = (query.get("range") or ["day"])[0]
+            if range_name not in RANGES:
+                self._json(400, {"error": "Période invalide (day, week ou month)"})
+                return
+            anchor = parse_anchor((query.get("date") or [""])[0])
+            today = datetime.now().date()
+            if anchor > today:
+                anchor = today
+            start_date, end_date = period_bounds(range_name, anchor)
+            now = datetime.now()
+            end_dt = min(datetime.combine(end_date, time(23, 59, 59)), now)
+            start_dt = datetime.combine(start_date, time.min)
+            rows = app.store.samples(0, start_dt, end_dt)
+            self._json(
+                200,
+                {
+                    "device_id": 0,
+                    "device_name": "Mémoire système",
+                    "range": range_name,
+                    "start": start_date.isoformat(),
+                    "end": end_date.isoformat(),
+                    "samples": [
+                        {
+                            "ts": row["ts"],
+                            "percent": row["ambient"],
+                            "rss_mb": row["setpoint"],
+                        }
+                        for row in rows
+                    ],
+                },
+            )
             return
 
         if method == "GET" and path == "/api/energy":

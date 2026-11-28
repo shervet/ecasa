@@ -158,6 +158,50 @@ def _mode_value(value) -> str:
     return text.split(".")[0]
 
 
+def _read_memory_percent() -> float | None:
+    """Pourcentage de RAM système utilisé, lu dans /proc/meminfo.
+
+    Lecture locale uniquement, aucune requête réseau. Retourne None si
+    indisponible (Windows sans /proc, conteneur restreint, etc.).
+    """
+    try:
+        if not os.path.isfile("/proc/meminfo"):
+            return None
+        values: dict[str, int] = {}
+        with open("/proc/meminfo", "r", encoding="utf-8") as handle:
+            for line in handle:
+                key, _, rest = line.partition(":")
+                parts = rest.split()
+                if parts and parts[0].isdigit():
+                    values[key] = int(parts[0])
+        total = values.get("MemTotal")
+        available = values.get("MemAvailable") or values.get("MemFree")
+        if total:
+            return round(100 * (total - (available or 0)) / total, 1)
+    except OSError:  # noqa: BLE001
+        pass
+    return None
+
+
+def _read_process_rss_mb() -> float | None:
+    """RSS du processus eCasa en Mo, lu dans /proc/self/status (VmRSS).
+
+    C'est la taille résidente actuelle, donc le bon indicateur pour
+    détecter une fuite mémoire au fil des heures.
+    """
+    try:
+        if not os.path.isfile("/proc/self/status"):
+            return None
+        with open("/proc/self/status", "r", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("VmRSS:"):
+                    parts = line.split()
+                    return round(int(parts[1]) / 1024.0, 1)
+    except (OSError, ValueError, IndexError):  # noqa: BLE001
+        pass
+    return None
+
+
 def device_name(device: dict, caps: dict) -> str:
     room = caps.get(154)
     for key in ("customName", "name", "longName"):
@@ -235,6 +279,9 @@ class Engine:
         self._last_external_call: float = 0.0
         # Horodatage du dernier rechauffe meteo effectue : TTL memoise.
         self._weather_warm_ts: float = 0.0
+        # Dernier relevé mémoire (RAM système + RSS processus) : un relevé
+        # par heure seulement, pour détecter une fuite sur le long terme.
+        self._last_memory_record: float = 0.0
 
     def _config(self) -> dict:
         getter = self._config_getter
@@ -420,6 +467,13 @@ class Engine:
         except Exception:  # noqa: BLE001 - ne jamais bloquer le pilotage
             pass
 
+        # Relevé mémoire horaire (RAM système + RSS processus), lecture locale
+        # uniquement : aucune API externe n'est sollicitée.
+        try:
+            self._record_memory(self.last_poll)
+        except Exception:  # noqa: BLE001 - ne jamais bloquer le pilotage
+            pass
+
         # Le journal et l'historique ne grossissent pas indefiniment.
         try:
             self.store.prune_events(800)
@@ -460,6 +514,22 @@ class Engine:
             self.store.add_sample(
                 int(device["device_id"]), ambient, setpoint, mode, moment
             )
+
+    def _record_memory(self, moment: datetime | None = None) -> None:
+        """Enregistre l'usage mémoire une fois par heure (appareil virtuel id 0).
+
+        ``ambient`` = pourcentage de RAM système utilisé ;
+        ``setpoint`` = RSS du processus eCasa en Mo.
+        Lecture locale uniquement (/proc), aucune API externe.
+        """
+        now_ts = time.time()
+        if now_ts - self._last_memory_record < 3600.0:
+            return
+        self._last_memory_record = now_ts
+        moment = moment or datetime.now()
+        mem = _read_memory_percent()
+        rss_mb = _read_process_rss_mb()
+        self.store.add_sample(0, mem, rss_mb, None, moment)
 
     def _track_missing(self, device_type: str, seen: set[int]) -> None:
         """Retire les appareils absents depuis plusieurs lectures d'affilee."""
