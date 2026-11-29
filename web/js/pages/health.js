@@ -129,19 +129,6 @@ function cardShell(iconName, title, sub, pill, body) {
   </div>`;
 }
 
-function cardShell(iconName, title, sub, pill, body) {
-  return `<div class="card mt-2">
-    <div class="card-head">
-      <div>
-        <div class="card-title">${icon(iconName, 18)} ${escapeHtml(title)}</div>
-        ${sub ? `<div class="card-sub">${escapeHtml(sub)}</div>` : ""}
-      </div>
-      ${pill || ""}
-    </div>
-    <div class="card-body">${body}</div>
-  </div>`;
-}
-
 function cardApp(app, network) {
   const mock = Boolean(app.mock);
   const urls = Array.isArray(network?.urls) ? network.urls : [];
