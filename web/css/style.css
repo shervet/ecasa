@@ -129,25 +129,77 @@ html[data-theme="dark"] {
   --shadow-lg: 0 30px 70px -30px rgba(0, 0, 0, 0.9);
 }
 
-/* Thèmes personnalisables - palette couleurs modulable */
-.theme-auto { --primary: var(--theme-primary); }
-.theme-slate { --primary: #58657e; }
-.theme-ocean { --primary: #4a90d9; }
-.theme-sunrise { --primary: #e67e22; }
-.theme-forest { --primary: #27ae60; }
-.theme-pink { --primary: #e91e63; }
-
-/* Contraste mode sombre amélioré */
 html[data-theme="dark"] {
+  color-scheme: dark;
+
   --bg: #0f1412;
   --bg-elev: #151b17;
   --surface: #1a211e;
   --surface-2: #202824;
   --surface-3: #27312c;
+  --overlay: rgba(0, 0, 0, 0.62);
+
   --text: #eef2ee;
   --text-soft: #c2ccc5;
   --muted: #94a099;
   --faint: #6d7871;
+}
+
+/* Thèmes personnalisables - couleur primaire modulable */
+html[data-theme-color="slate"] { --primary: #58657e; }
+html[data-theme-color="ocean"] { --primary: #4a90d9; }
+html[data-theme-color="sunrise"] { --primary: #e67e22; }
+html[data-theme-color="forest"] { --primary: #27ae60; }
+html[data-theme-color="pink"] { --primary: #e91e63; }
+
+/* Widgets de tableau de bord configurables */
+.widget-config {
+  display: grid;
+  gap: var(--gap);
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+
+.widget-card {
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+
+.widget-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow);
+}
+
+.widget-handle {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.2s;
+  cursor: grab;
+}
+
+.widget-card:hover .widget-handle {
+  opacity: 0.7;
+}
+
+.widget-handle:active {
+  cursor: grabbing;
+}
+
+/* Option de visibilité des widgets */
+.widget-hidden {
+  display: none !important;
+}
+
+/* Animation de changement de thème */
+html[data-theme] {
+  transition: background-color 0.3s, color 0.3s;
 }
 
 /* --------------------------------------------------------------- base */

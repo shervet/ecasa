@@ -1888,7 +1888,7 @@ root.querySelector("#tsInstall")?.addEventListener("click", () => {
 
   paintEngineState();
 
-  // Gestionnaire du thème principal
+  // Gestionnaire de thème principal
   root.querySelector("#themePicker")?.querySelectorAll("[data-theme]").forEach((button) => {
     button.addEventListener("click", (event) => {
       const theme = button.dataset.theme;
@@ -1909,15 +1909,22 @@ root.querySelector("#tsInstall")?.addEventListener("click", () => {
     });
   });
 
-  // Gestionnaire de thème personnalisé
+  // Gestionnaire de thème personnalisé - utilise un attribut dédié
   root.querySelector("#customThemePicker")?.querySelectorAll("[data-theme-custom]").forEach((button) => {
     button.addEventListener("click", (event) => {
       const theme = button.dataset.themeCustom;
       const html = document.documentElement;
-      html.classList.remove(...Object.keys(THEMES).map(k => `theme-${k}`));
+      
+      // Nettoyer les anciennes valeurs
+      delete html.dataset.themeColor;
+      html.classList.remove("theme-slate", "theme-ocean", "theme-sunrise", "theme-forest", "theme-pink");
+      
       if (theme !== "auto") {
-        html.classList.add(`theme-${theme}`);
+        // Utiliser l'attribut data pour les thèmes
+        html.dataset.themeColor = theme;
       }
+      
+      // Marquer l'option active
       root.querySelectorAll("#customThemePicker [data-theme-custom]").forEach((b) => {
         b.classList.toggle("is-active", b === button);
       });
