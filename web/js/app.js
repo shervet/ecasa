@@ -412,6 +412,12 @@ async function boot() {
     console.error(err);
   }
 
+  // Charger le thème personnalisé depuis localStorage AVANT d'appliquer
+  const savedPrefs = JSON.parse(localStorage.getItem("ecasa-settings") || "{}");
+  if (savedPrefs.customTheme && store.prefs) {
+    store.prefs.customTheme = savedPrefs.customTheme;
+  }
+
   if (!store.state) {
     if (view) {
       view.innerHTML = `<div class="page"><div class="card card-pad">
@@ -432,6 +438,12 @@ async function boot() {
   window.refreshWeather = refreshWeather;
   refreshWeather();
   setInterval(refreshWeather, 30 * 60 * 1000);
+  
+  // Appliquer le thème personnalisé chargé depuis localStorage
+  if (store.prefs?.customTheme) {
+    const html = document.documentElement;
+    html.dataset.themeColor = store.prefs.customTheme;
+  }
 }
 
 boot();
