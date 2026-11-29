@@ -31,6 +31,15 @@ let currentTheme = "auto";
 let mediaQuery = null;
 let deferredInstall = null;
 
+const THEMES = {
+  auto: { label: "Automatique", primary: null },
+  slate: { label: "Ardoise", primary: "#58657e" },
+  ocean: { label: "Océan", primary: "#4a90d9" },
+  sunrise: { label: "Aube", primary: "#e67e22" },
+  forest: { label: "Forêt", primary: "#27ae60" },
+  pink: { label: "Rose", primary: "#e91e63" },
+};
+
 /* --------------------------------------------------------------- thème */
 
 function resolveTheme(theme) {
@@ -43,6 +52,14 @@ function resolveTheme(theme) {
 function applyTheme(theme) {
   currentTheme = theme;
   document.documentElement.dataset.theme = resolveTheme(theme);
+  
+  // Appliquer les classes de thème personnalisé
+  const html = document.documentElement;
+  html.classList.remove(...Object.keys(THEMES).map(k => `theme-${k}`));
+  if (theme !== "auto" && THEMES[theme]) {
+    html.classList.add(`theme-${theme}`);
+  }
+  
   const button = $("#themeBtn");
   if (button) {
     const dark = resolveTheme(theme) === "dark";
@@ -431,6 +448,23 @@ async function boot() {
   window.refreshWeather = refreshWeather;
   refreshWeather();
   setInterval(refreshWeather, 30 * 60 * 1000);
+  
+  // Appliquer la visibilité des widgets
+  applyWidgetVisibility();
+}
+
+function isWidgetVisible(widgetId) {
+  const config = JSON.parse(localStorage.getItem("ecasa-widgets") || "{}");
+  return config[widgetId] !== false;
+}
+
+function applyWidgetVisibility() {
+  const widgetConfig = JSON.parse(localStorage.getItem("ecasa-widgets") || "{}");
+  document.querySelectorAll("[data-widget-id]").forEach((card) => {
+    const widgetId = card.dataset.widgetId;
+    const visible = widgetConfig[widgetId] !== false; // true par défaut
+    card.classList.toggle("widget-hidden", !visible);
+  });
 }
 
 boot();
