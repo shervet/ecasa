@@ -4055,7 +4055,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "Période invalide (day, week, month ou all)"})
                 return
             if range_name == "all":
-                rows = app.store.samples(0)
+                rows = app.store.samples(0, datetime.min, datetime.now())
                 start = end = None
             else:
                 anchor = parse_anchor((query.get("date") or [""])[0])

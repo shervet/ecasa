@@ -106,6 +106,11 @@ function paint(health, cpu, tailscale, network, memory, appMemory) {
     ${cardUpdate(update)}
     ${tailscale ? cardTailscale(tailscale) : ""}
   `;
+
+  // Clic sur la carte mémoire → ouvre le modal avec le graphique en grand.
+  host.querySelector("[data-open-memory]")?.addEventListener("click", () => {
+    if (memory) openMemoryModal(memory);
+  });
 }
 
 function kpi(iconName, label, value, sub = "", cls = "") {
@@ -116,8 +121,8 @@ function kpi(iconName, label, value, sub = "", cls = "") {
   </div>`;
 }
 
-function cardShell(iconName, title, sub, pill, body) {
-  return `<div class="card mt-2">
+function cardShell(iconName, title, sub, pill, body, attributes = "") {
+  return `<div class="card mt-2"${attributes}>
     <div class="card-head">
       <div>
         <div class="card-title">${icon(iconName, 18)} ${escapeHtml(title)}</div>
@@ -187,28 +192,80 @@ function cardSystem(system, cpu) {
 }
 
 function cardMemory(memory) {
-  if (!memory) return "";
+  if (!memory) {
+    return cardShell(
+      "server",
+      "Mémoire eCasa",
+      "Relevé horaire depuis le démarrage",
+      "",
+      `<p class="hint">Données de mémoire indisponibles</p>`
+    );
+  }
+  return cardShell(
+    "server",
+    "Mémoire eCasa",
+    "Relevé horaire depuis le démarrage",
+    "",
+    memoryChartBody(memory, 420),
+    " data-open-memory"
+  );
+}
+
+function memorySeries(memory) {
   const samples = memory.samples || [];
   const last = samples[samples.length - 1] || {};
   const series = [
     { key: "rss", label: "eCasa (Mo)", color: "var(--warm)", values: samples.map((s) => s.rss_mb) },
     { key: "percent", label: "RAM système (%)", color: "var(--primary)", values: samples.map((s) => s.percent), y2: true },
   ];
-  return cardShell(
-    "server",
-    "Mémoire eCasa",
-    "Relevé horaire depuis le démarrage",
-    "",
-    `<div style="margin-top:12px">
-      ${lineChart({ series, labels: samples.map((s) => (s.ts || "").slice(11, 16)), height: 420, unit: "Mo", unit2: "%" })}
+  return { samples, last, series };
+}
+
+function memoryChartBody(memory, height) {
+  const { samples, last, series } = memorySeries(memory);
+  return `<div style="margin-top:12px">
+      ${lineChart({ series, labels: samples.map((s) => (s.ts || "").slice(11, 16)), height, unit: "Mo", unit2: "%" })}
       ${chartLegend(series)}
     </div>
     <div class="kpi-grid mt-2">
       ${kpi("server", "eCasa (actuelle)", last.rss_mb != null ? `${last.rss_mb} Mo` : "—")}
       ${kpi("memory", "RAM système", last.percent != null ? `${last.percent} %` : "—")}
       ${kpi("history", "Relevés", samples.length)}
-    </div>`
-  );
+    </div>`;
+}
+
+function openMemoryModal(memory) {
+  const overlay = document.createElement("div");
+  overlay.className = "modal-overlay";
+  overlay.innerHTML = `
+    <div class="modal" role="dialog" aria-modal="true" aria-label="Mémoire eCasa">
+      <header class="modal-head">
+        <div>
+          <h2 class="modal-title">Mémoire eCasa</h2>
+          <p class="modal-sub">Relevé horaire depuis le démarrage</p>
+        </div>
+        <button class="modal-close" type="button" data-modal-close aria-label="Fermer">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </header>
+      <div class="modal-body">
+        ${memoryChartBody(memory, 640)}
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  const close = () => {
+    document.removeEventListener("keydown", onKey);
+    overlay.remove();
+  };
+  const onKey = (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+    }
+  };
+  overlay.querySelector("[data-modal-close]")?.addEventListener("click", close);
+  document.addEventListener("keydown", onKey);
 }
 
 function cardAppMemory(appMemory) {
@@ -328,7 +385,7 @@ function cardTailscale(ts) {
     `<span class="pill ${ts.running ? "pill-ok" : "pill-ghost"}">${escapeHtml(stateLabel)}</span>`,
     `<div class="kpi-grid">
       ${kpi("wifi", "Adresse", ts.ip || "—", ts.dns_name ? String(ts.dns_name) : "")}
-      ${kpi("link", "URL", url || "—")}
+      ${kpi("link", "URL", url || "—", "", "url-value")}
       ${kpi("shield", "Serve HTTPS", ts.https_ready ? "prêt" : ts.serve_active ? "actif" : "inactif", ts.hostname ? `hôte ${ts.hostname}` : "")}
       ${kpi("info", "État", stateLabel, ts.enabled === false ? "désactivé dans la configuration" : "")}
     </div>`
