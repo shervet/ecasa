@@ -31,15 +31,6 @@ let currentTheme = "auto";
 let mediaQuery = null;
 let deferredInstall = null;
 
-const THEMES = {
-  auto: { label: "Automatique", primary: null },
-  slate: { label: "Ardoise", primary: "#58657e" },
-  ocean: { label: "Océan", primary: "#4a90d9" },
-  sunrise: { label: "Aube", primary: "#e67e22" },
-  forest: { label: "Forêt", primary: "#27ae60" },
-  pink: { label: "Rose", primary: "#e91e63" },
-};
-
 /* --------------------------------------------------------------- thème */
 
 function resolveTheme(theme) {
@@ -51,22 +42,7 @@ function resolveTheme(theme) {
 
 function applyTheme(theme) {
   currentTheme = theme;
-  
-  // Les thèmes personnalisés définissent directement --primary via attribut
-  const html = document.documentElement;
-  
-  // Nettoyer les anciens attributs thème
-  delete html.dataset.themeColor;
-  html.classList.remove("theme-slate", "theme-ocean", "theme-sunrise", "theme-forest", "theme-pink");
-  
-  // Thèmes personnalisés - utilisent data-theme avec couleur personnalisée
-  const CUSTOM_THEMES = ["slate", "ocean", "sunrise", "forest", "pink"];
-  if (CUSTOM_THEMES.includes(theme)) {
-    html.dataset.theme = theme;
-  } else {
-    // Thèmes light/dark/auto classiques
-    html.dataset.theme = resolveTheme(theme);
-  }
+  document.documentElement.dataset.theme = resolveTheme(theme);
   
   const button = $("#themeBtn");
   if (button) {
@@ -435,12 +411,6 @@ async function boot() {
   } catch (err) {
     console.error(err);
   }
-  
-  // Charger le thème personnalisé depuis localStorage AVANT d'appliquer
-  const savedPrefs = JSON.parse(localStorage.getItem("ecasa-settings") || "{}");
-  if (savedPrefs.customTheme && store.prefs) {
-    store.prefs.customTheme = savedPrefs.customTheme;
-  }
 
   if (!store.state) {
     if (view) {
@@ -462,29 +432,6 @@ async function boot() {
   window.refreshWeather = refreshWeather;
   refreshWeather();
   setInterval(refreshWeather, 30 * 60 * 1000);
-  
-  // Appliquer le thème personnalisé chargé depuis localStorage
-  if (store.prefs?.customTheme) {
-    const html = document.documentElement;
-    html.dataset.themeColor = store.prefs.customTheme;
-  }
-  
-  // Appliquer la visibilité des widgets
-  applyWidgetVisibility();
-}
-
-function isWidgetVisible(widgetId) {
-  const config = JSON.parse(localStorage.getItem("ecasa-widgets") || "{}");
-  return config[widgetId] !== false;
-}
-
-function applyWidgetVisibility() {
-  const widgetConfig = JSON.parse(localStorage.getItem("ecasa-widgets") || "{}");
-  document.querySelectorAll("[data-widget-id]").forEach((card) => {
-    const widgetId = card.dataset.widgetId;
-    const visible = widgetConfig[widgetId] !== false; // true par défaut
-    card.classList.toggle("widget-hidden", !visible);
-  });
 }
 
 boot();
