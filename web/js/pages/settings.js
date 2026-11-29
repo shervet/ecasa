@@ -33,6 +33,15 @@ const THEMES = [
   ["dark", "Sombre", "le soir"],
 ];
 
+const CUSTOM_THEMES = [
+  ["auto", "Défaut", "couleur principale automatique"],
+  ["slate", "Ardoise", "bleu gris"],
+  ["ocean", "Océan", "bleu marine"],
+  ["sunrise", "Aube", "orange chaud"],
+  ["forest", "Forêt", "vert nature"],
+  ["pink", "Rose", "rose vif"],
+];
+
 const STUDENT_STATUSES = [
   ["externe", "Externe (rentre déjeuner)"],
   ["demi_pensionnaire", "Demi-pensionnaire (reste au lycée)"],
@@ -43,6 +52,17 @@ let weeks = {};
 let tailscale = null;
 let updateInfo = null;
 let pronoteResults = null;
+
+/* --------------------------------------------------------------- helpers */
+
+/* --------------------------------------------------------------- thème */
+
+function resolveTheme(theme) {
+  if (theme === "auto") {
+    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+  return theme;
+}
 
 /* --------------------------------------------------------------- helpers */
 
@@ -297,6 +317,21 @@ function appearanceSection() {
             `<button type="button" data-theme="${key}" class="${key === theme ? "is-active" : ""}" title="${escapeHtml(sub)}">${label}</button>`
         ).join("")}
       </div>`
+    )}
+    ${row(
+      "Thème personnalisé",
+      "Changer la couleur principale de l'interface.",
+      `<div class="segmented" id="customThemePicker">
+        ${CUSTOM_THEMES.map(
+          ([key, label, sub]) =>
+            `<button type="button" data-theme-custom="${key}" class="${key === store.prefs.customTheme ? "is-active" : ""}" title="${escapeHtml(sub)}">${label}</button>`
+        ).join("")}
+      </div>`
+    )}
+    ${row(
+      "Widget visible",
+      "Choisir quelles cartes afficher sur la page accueil.",
+      `<button class="btn btn-sm" type="button" id="widgetConfig">${icon("sliders", 15)} Configurer</button>`
     )}
     ${row(
       "Installer sur l'écran d'accueil",
@@ -1852,6 +1887,45 @@ root.querySelector("#tsInstall")?.addEventListener("click", () => {
   });
 
   paintEngineState();
+
+  // Gestionnaire du thème principal
+  root.querySelector("#themePicker")?.querySelectorAll("[data-theme]").forEach((button) => {
+    button.addEventListener("click", (event) => {
+      const theme = button.dataset.theme;
+      const html = document.documentElement;
+      html.dataset.theme = resolveTheme(theme);
+      setPref("theme", theme);
+      toast(
+        theme === "auto"
+          ? "Thème automatique activé."
+          : theme === "dark"
+            ? "Thème sombre activé."
+            : "Thème clair activé.",
+        { type: "info", timeout: 1500 }
+      );
+      root.querySelectorAll("#themePicker [data-theme]").forEach((b) => {
+        b.classList.toggle("is-active", b === button);
+      });
+    });
+  });
+
+  // Gestionnaire de thème personnalisé
+  root.querySelector("#customThemePicker")?.querySelectorAll("[data-theme-custom]").forEach((button) => {
+    button.addEventListener("click", (event) => {
+      const theme = button.dataset.themeCustom;
+      const html = document.documentElement;
+      html.classList.remove(...Object.keys(THEMES).map(k => `theme-${k}`));
+      if (theme !== "auto") {
+        html.classList.add(`theme-${theme}`);
+      }
+      root.querySelectorAll("#customThemePicker [data-theme-custom]").forEach((b) => {
+        b.classList.toggle("is-active", b === button);
+      });
+    });
+  });
+
+  // Configuration des widgets
+  root.querySelector("#widgetConfig")?.addEventListener("click", openWidgetConfig);
 }
 
 /* --------------------------------------------------------------- save */
@@ -2507,6 +2581,74 @@ function renderRooms() {
   });
 
   bindRoomDrag(host);
+}
+
+function openWidgetConfig() {
+  const visibleWidgets = [
+    { id: "widget-home-temp", label: "Température actuelle", default: true },
+    { id: "widget-home-humidity", label: "Humidité", default: true },
+    { id: "widget-system-cpu", label: "Charge CPU", default: true },
+    { id: "widget-system-memory", label: "Mémoire", default: true },
+    { id: "widget-system-disk", label: "Utilisation disque", default: true },
+    { id: "widget-planning", label: "Planning du jour", default: true },
+  ];
+
+  const currentConfig = JSON.parse(localStorage.getItem("ecasa-widgets") || "{}");
+  const checked = visibleWidgets.map(w => [w.id, currentConfig[w.id] !== false]);
+
+  const content = `
+    <div class="sheet">
+      <div class="sheet-head">
+        <h2 class="sheet-title">Widgets visibles</h2>
+        <button class="sheet-close" type="button" data-sheet-close>${icon("x", 18)}</button>
+      </div>
+      <div class="sheet-body">
+        <p class="hint mb-2">Cochez les widgets à afficher sur la page accueil.</p>
+        <div class="widget-config">
+          ${visibleWidgets.map((w, i) => 
+            `<div class="widget-card" data-widget-id="${w.id}">
+              <div class="widget-handle" style="display:none;">≡</div>
+              <label class="switch is-stack" style="flex-direction:column; align-items:flex-start;">
+                <span style="font-weight:600; margin-bottom:4px;">${w.label}</span>
+                <label class="switch" title="Afficher ce widget">
+                  <input type="checkbox" data-widget="${w.id}" ${checked[i][1] ? "checked" : ""}>
+                  <span class="track"></span>
+                </label>
+              </label>
+            </div>`
+          ).join("")}
+        </div>
+      </div>
+    </div>
+    <div class="sheet-backdrop" data-sheet-close></div>
+  `;
+
+  const sheet = document.createElement("div");
+  sheet.innerHTML = content;
+  document.body.appendChild(sheet);
+
+  const close = () => {
+    sheet.remove();
+  };
+
+  sheet.querySelector("[data-sheet-close]")?.addEventListener("click", close);
+  sheet.querySelector(".sheet-backdrop")?.addEventListener("click", close);
+
+  // Gestion des checkboxes
+  sheet.querySelectorAll("[data-widget]").forEach((checkbox) => {
+    checkbox.addEventListener("change", (event) => {
+      const widgetId = checkbox.dataset.widget;
+      const visible = checkbox.checked;
+      const config = JSON.parse(localStorage.getItem("ecasa-widgets") || "{}");
+      config[widgetId] = visible;
+      localStorage.setItem("ecasa-widgets", JSON.stringify(config));
+
+      const card = document.querySelector(`[data-widget-id="${widgetId}"]`);
+      if (card) {
+        card.classList.toggle("widget-hidden", !visible);
+      }
+    });
+  });
 }
 
 function bindRoomDrag(host) {
