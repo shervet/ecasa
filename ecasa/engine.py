@@ -516,16 +516,12 @@ class Engine:
             )
 
     def _record_memory(self, moment: datetime | None = None) -> None:
-        """Enregistre l'usage mémoire une fois par heure (appareil virtuel id 0).
+        """Enregistre l'usage mémoire (appareil virtuel id 0).
 
         ``ambient`` = pourcentage de RAM système utilisé ;
         ``setpoint`` = RSS du processus eCasa en Mo.
         Lecture locale uniquement (/proc), aucune API externe.
         """
-        now_ts = time.time()
-        if now_ts - self._last_memory_record < 3600.0:
-            return
-        self._last_memory_record = now_ts
         moment = moment or datetime.now()
         mem = _read_memory_percent()
         rss_mb = _read_process_rss_mb()
