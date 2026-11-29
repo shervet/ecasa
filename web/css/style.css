@@ -795,9 +795,11 @@ svg {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 720;
   letter-spacing: -0.01em;
+  line-height: 1.3;
+  flex-wrap: wrap;
 }
 
 .card-title svg {
@@ -807,9 +809,11 @@ svg {
 }
 
 .card-sub {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--muted);
   margin-top: 2px;
+  max-width: 48ch;
+  line-height: 1.35;
 }
 
 .card-body {

@@ -60,15 +60,16 @@ async function load() {
   try {
     const health = await get("/api/system/health");
     if (id !== requestId) return;
-    // Métriques CPU (60 points) et Tailscale sont facultatives : un échec
-    // sur l'un d'eux ne doit pas masquer le reste de la page.
-    const [state, tailscale, memory] = await Promise.all([
+    // Métriques CPU (60 points), mémoire eCasa, et Tailscale sont facultatives :
+    // un échec sur l'un d'eux ne doit pas masquer le reste de la page.
+    const [state, tailscale, memory, appMemory] = await Promise.all([
       get("/api/state").catch(() => null),
       get("/api/tailscale/status").catch(() => null),
       get("/api/stats/memory?range=all").catch(() => null),
+      get("/api/stats/app-memory?range=all").catch(() => null),
     ]);
     if (id !== requestId) return;
-    paint(health, state?.cpu, tailscale, health.network, memory);
+    paint(health, state?.cpu, tailscale, health.network, memory, appMemory);
   } catch (err) {
     if (id !== requestId) return;
     host.innerHTML = `<div class="card card-pad">
@@ -79,7 +80,7 @@ async function load() {
   }
 }
 
-function paint(health, cpu, tailscale, network, memory) {
+function paint(health, cpu, tailscale, network, memory, appMemory) {
   const host = root?.querySelector("#healthContent");
   if (!host || !health) return;
 
@@ -98,6 +99,7 @@ function paint(health, cpu, tailscale, network, memory) {
     ${cardApp(app, network)}
     ${cardSystem(system, cpu)}
     ${cardMemory(memory)}
+    ${cardAppMemory(appMemory)}
     ${cardPower(power)}
     ${cardServices(engine, pronote, atlantic)}
     ${cardStorage(storage)}
@@ -111,6 +113,19 @@ function kpi(iconName, label, value, sub = "", cls = "") {
     <div class="k-label">${icon(iconName, 14)} ${escapeHtml(label)}</div>
     <div class="k-value ${cls}">${escapeHtml(value)}</div>
     ${sub ? `<div class="k-sub">${escapeHtml(sub)}</div>` : ""}
+  </div>`;
+}
+
+function cardShell(iconName, title, sub, pill, body) {
+  return `<div class="card mt-2">
+    <div class="card-head">
+      <div>
+        <div class="card-title">${icon(iconName, 18)} ${escapeHtml(title)}</div>
+        ${sub ? `<div class="card-sub">${escapeHtml(sub)}</div>` : ""}
+      </div>
+      ${pill || ""}
+    </div>
+    <div class="card-body">${body}</div>
   </div>`;
 }
 
@@ -197,13 +212,39 @@ function cardMemory(memory) {
     "Mémoire eCasa",
     "Relevé horaire depuis le démarrage",
     "",
-    `<div style=\"margin-top:12px\">
+    `<div style="margin-top:12px">
       ${lineChart({ series, labels: samples.map((s) => (s.ts || "").slice(11, 16)), height: 420, unit: "Mo", unit2: "%" })}
       ${chartLegend(series)}
     </div>
     <div class="kpi-grid mt-2">
       ${kpi("server", "eCasa (actuelle)", last.rss_mb != null ? `${last.rss_mb} Mo` : "—")}
       ${kpi("memory", "RAM système", last.percent != null ? `${last.percent} %` : "—")}
+      ${kpi("history", "Relevés", samples.length)}
+    </div>`
+  );
+}
+
+function cardAppMemory(appMemory) {
+  if (!appMemory) return "";
+  const samples = appMemory.samples || [];
+  if (!samples.length) return "";
+  const last = samples[samples.length - 1] || {};
+  const series = [
+    { key: "rss", label: "Application (Mo)", color: "var(--cool)", values: samples.map((s) => s.rss_mb), area: true },
+    { key: "heap", label: "Heap utilisé (%)", color: "var(--primary)", values: samples.map((s) => s.heap_percent), y2: true },
+  ];
+  return cardShell(
+    "activity",
+    "Mémoire application",
+    "Évolution de la consommation mémoire de eCasa lui-même",
+    "",
+    `<div style="margin-top:12px">
+      ${lineChart({ series, labels: samples.map((s) => fmtDateTime(s.ts)), height: 380, unit: "Mo", unit2: "%" })}
+      ${chartLegend(series)}
+    </div>
+    <div class="kpi-grid mt-2">
+      ${kpi("server", "Application (actuelle)", last.rss_mb != null ? `${last.rss_mb} Mo` : "—")}
+      ${kpi("memory", "Heap utilisé", last.heap_percent != null ? `${last.heap_percent} %` : "—")}
       ${kpi("history", "Relevés", samples.length)}
     </div>`
   );
