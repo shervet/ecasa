@@ -74,6 +74,11 @@
   --mono: "SFMono-Regular", ui-monospace, "Cascadia Mono", Consolas, monospace;
 
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+
+  /* Thèmes personnalisables - palette couleurs modulable */
+  --theme-primary: var(--primary);
+  --theme-accent: var(--accent);
+  --theme-warm: var(--warm);
 }
 
 html[data-theme="dark"] {
@@ -122,6 +127,27 @@ html[data-theme="dark"] {
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
   --shadow: 0 12px 32px -20px rgba(0, 0, 0, 0.8);
   --shadow-lg: 0 30px 70px -30px rgba(0, 0, 0, 0.9);
+}
+
+/* Thèmes personnalisables - palette couleurs modulable */
+.theme-auto { --primary: var(--theme-primary); }
+.theme-slate { --primary: #58657e; }
+.theme-ocean { --primary: #4a90d9; }
+.theme-sunrise { --primary: #e67e22; }
+.theme-forest { --primary: #27ae60; }
+.theme-pink { --primary: #e91e63; }
+
+/* Contraste mode sombre amélioré */
+html[data-theme="dark"] {
+  --bg: #0f1412;
+  --bg-elev: #151b17;
+  --surface: #1a211e;
+  --surface-2: #202824;
+  --surface-3: #27312c;
+  --text: #eef2ee;
+  --text-soft: #c2ccc5;
+  --muted: #94a099;
+  --faint: #6d7871;
 }
 
 /* --------------------------------------------------------------- base */
@@ -824,6 +850,56 @@ svg {
   padding: 14px var(--pad);
   border-top: 1px solid var(--line);
   background: var(--surface-2);
+}
+
+/* Widgets de tableau de bord configurables */
+.widget-config {
+  display: grid;
+  gap: var(--gap);
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+
+.widget-card {
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+
+.widget-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow);
+}
+
+.widget-handle {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.2s;
+  cursor: grab;
+}
+
+.widget-card:hover .widget-handle {
+  opacity: 0.7;
+}
+
+.widget-handle:active {
+  cursor: grabbing;
+}
+
+/* Option de visibilité des widgets */
+.widget-hidden {
+  display: none !important;
+}
+
+/* Animation de changement de thème */
+html[data-theme] {
+  transition: background-color 0.3s, color 0.3s;
 }
 
 .hero {
