@@ -51,13 +51,21 @@ function resolveTheme(theme) {
 
 function applyTheme(theme) {
   currentTheme = theme;
-  document.documentElement.dataset.theme = resolveTheme(theme);
   
-  // Appliquer les classes de thème personnalisé
+  // Les thèmes personnalisés définissent directement --primary via attribut
   const html = document.documentElement;
-  html.classList.remove(...Object.keys(THEMES).map(k => `theme-${k}`));
-  if (theme !== "auto" && THEMES[theme]) {
-    html.classList.add(`theme-${theme}`);
+  
+  // Nettoyer les anciens attributs thème
+  delete html.dataset.themeColor;
+  html.classList.remove("theme-slate", "theme-ocean", "theme-sunrise", "theme-forest", "theme-pink");
+  
+  // Thèmes personnalisés - utilisent data-theme avec couleur personnalisée
+  const CUSTOM_THEMES = ["slate", "ocean", "sunrise", "forest", "pink"];
+  if (CUSTOM_THEMES.includes(theme)) {
+    html.dataset.theme = theme;
+  } else {
+    // Thèmes light/dark/auto classiques
+    html.dataset.theme = resolveTheme(theme);
   }
   
   const button = $("#themeBtn");
@@ -427,6 +435,12 @@ async function boot() {
   } catch (err) {
     console.error(err);
   }
+  
+  // Charger le thème personnalisé depuis localStorage AVANT d'appliquer
+  const savedPrefs = JSON.parse(localStorage.getItem("ecasa-settings") || "{}");
+  if (savedPrefs.customTheme && store.prefs) {
+    store.prefs.customTheme = savedPrefs.customTheme;
+  }
 
   if (!store.state) {
     if (view) {
@@ -448,6 +462,12 @@ async function boot() {
   window.refreshWeather = refreshWeather;
   refreshWeather();
   setInterval(refreshWeather, 30 * 60 * 1000);
+  
+  // Appliquer le thème personnalisé chargé depuis localStorage
+  if (store.prefs?.customTheme) {
+    const html = document.documentElement;
+    html.dataset.themeColor = store.prefs.customTheme;
+  }
   
   // Appliquer la visibilité des widgets
   applyWidgetVisibility();

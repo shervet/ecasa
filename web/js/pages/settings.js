@@ -1922,6 +1922,11 @@ root.querySelector("#tsInstall")?.addEventListener("click", () => {
       if (theme !== "auto") {
         // Utiliser l'attribut data pour les thèmes
         html.dataset.themeColor = theme;
+        // SAUVEGARDER le thème personnalisé localement
+        store.prefs.customTheme = theme;
+        localStorage.setItem("ecasa-settings", JSON.stringify(store.prefs));
+      } else {
+        delete store.prefs.customTheme;
       }
       
       // Marquer l'option active
@@ -2601,60 +2606,41 @@ function openWidgetConfig() {
   ];
 
   const currentConfig = JSON.parse(localStorage.getItem("ecasa-widgets") || "{}");
-  const checked = visibleWidgets.map(w => [w.id, currentConfig[w.id] !== false]);
+  const checked = visibleWidgets.map(w => currentConfig[w.id] !== false);
 
-  const content = `
-    <div class="sheet">
-      <div class="sheet-head">
-        <h2 class="sheet-title">Widgets visibles</h2>
-        <button class="sheet-close" type="button" data-sheet-close>${icon("x", 18)}</button>
-      </div>
-      <div class="sheet-body">
-        <p class="hint mb-2">Cochez les widgets à afficher sur la page accueil.</p>
-        <div class="widget-config">
-          ${visibleWidgets.map((w, i) => 
-            `<div class="widget-card" data-widget-id="${w.id}">
-              <div class="widget-handle" style="display:none;">≡</div>
-              <label class="switch is-stack" style="flex-direction:column; align-items:flex-start;">
-                <span style="font-weight:600; margin-bottom:4px;">${w.label}</span>
-                <label class="switch" title="Afficher ce widget">
-                  <input type="checkbox" data-widget="${w.id}" ${checked[i][1] ? "checked" : ""}>
-                  <span class="track"></span>
-                </label>
+  openSheet({
+    title: "Widgets visibles",
+    sub: "Cochez les widgets à afficher sur la page accueil.",
+    body: `
+      <div class="widget-config">
+        ${visibleWidgets.map((w, i) => 
+          `<div class="widget-card" data-widget-id="${w.id}">
+            <div class="widget-handle" style="display:none;">≡</div>
+            <label class="switch is-stack" style="flex-direction:column; align-items:flex-start;">
+              <span style="font-weight:600; margin-bottom:4px;">${w.label}</span>
+              <label class="switch" title="Afficher ce widget">
+                <input type="checkbox" data-widget="${w.id}" ${checked[i] ? "checked" : ""}>
+                <span class="track"></span>
               </label>
-            </div>`
-          ).join("")}
-        </div>
+            </label>
+          </div>`
+        ).join("")}
       </div>
-    </div>
-    <div class="sheet-backdrop" data-sheet-close></div>
-  `;
+    `,
+    onMount: (sheet) => {
+      sheet.body.querySelectorAll("[data-widget]").forEach((checkbox) => {
+        checkbox.addEventListener("change", (event) => {
+          const widgetId = checkbox.dataset.widget;
+          const visible = checkbox.checked;
+          const config = JSON.parse(localStorage.getItem("ecasa-widgets") || "{}");
+          config[widgetId] = visible;
+          localStorage.setItem("ecasa-widgets", JSON.stringify(config));
 
-  const sheet = document.createElement("div");
-  sheet.innerHTML = content;
-  document.body.appendChild(sheet);
-
-  const close = () => {
-    sheet.remove();
-  };
-
-  sheet.querySelector("[data-sheet-close]")?.addEventListener("click", close);
-  sheet.querySelector(".sheet-backdrop")?.addEventListener("click", close);
-
-  // Gestion des checkboxes
-  sheet.querySelectorAll("[data-widget]").forEach((checkbox) => {
-    checkbox.addEventListener("change", (event) => {
-      const widgetId = checkbox.dataset.widget;
-      const visible = checkbox.checked;
-      const config = JSON.parse(localStorage.getItem("ecasa-widgets") || "{}");
-      config[widgetId] = visible;
-      localStorage.setItem("ecasa-widgets", JSON.stringify(config));
-
-      const card = document.querySelector(`[data-widget-id="${widgetId}"]`);
-      if (card) {
-        card.classList.toggle("widget-hidden", !visible);
-      }
-    });
+          const card = document.querySelector(`[data-widget-id="${widgetId}"]`);
+          if (card) card.classList.toggle("widget-hidden", !visible);
+        });
+      });
+    }
   });
 }
 
