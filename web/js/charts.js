@@ -206,7 +206,12 @@ export function lineChart({
     } else {
       d = `M ${drawn.map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" L ")}`;
     }
-    paths += `<path d="${d}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" ${item.dashed ? 'stroke-dasharray="5 5"' : ""} data-series="${escapeHtml(item.key)}" class="chart-series"/>`;
+    // Série en escalier : coins nets (miter/butt) pour un vrai step-after,
+    // sans l'arrondi de linejoin/linecap qui donnait une impression de pente.
+    const strokeShape = item.step
+      ? 'shape-rendering="crispEdges" stroke-linejoin="miter" stroke-linecap="butt"'
+      : 'stroke-linejoin="round" stroke-linecap="round"';
+    paths += `<path d="${d}" fill="none" stroke="${color}" stroke-width="2.2" ${strokeShape} ${item.dashed ? 'stroke-dasharray="5 5"' : ""} data-series="${escapeHtml(item.key)}" class="chart-series"/>`;
   }
 
   return `<div class="chart-wrap">

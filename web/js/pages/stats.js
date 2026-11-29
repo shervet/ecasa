@@ -406,9 +406,22 @@ function attachChartTooltip() {
   let pinned = false;
 
   function nearestIndex(clientX) {
-    const rect = svg.getBoundingClientRect();
-    const ratio = (clientX - rect.left) / rect.width;
-    const svgX = ratio * W;
+    // getBoundingClientRect() renvoie la largeur CSS affichée du SVG, pas celle
+    // du viewBox : quand le SVG est étiré, l'index calculé depuis ce ratio est
+    // faux et le marqueur se décale. getScreenCTM() donne la transformation
+    // réelle viewBox -> écran, donc la conversion client -> viewBox est exacte.
+    const point = svg.createSVGPoint();
+    point.x = clientX;
+    point.y = 0;
+    const matrix = svg.getScreenCTM();
+    let svgX;
+    if (matrix) {
+      svgX = point.matrixTransform(matrix.inverse()).x;
+    } else {
+      // Repli (CTM indisponible) : ancien calcul par ratio CSS.
+      const rect = svg.getBoundingClientRect();
+      svgX = ((clientX - rect.left) / rect.width) * W;
+    }
     const idx = Math.round(((svgX - M_LEFT) / innerW) * (count - 1));
     return Math.max(0, Math.min(count - 1, idx));
   }
