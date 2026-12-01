@@ -521,10 +521,23 @@ class Engine:
         ``ambient`` = pourcentage de RAM système utilisé ;
         ``setpoint`` = RSS du processus eCasa en Mo.
         Lecture locale uniquement (/proc), aucune API externe.
+
+        Note: les exceptions sont attractées mais jamais levées vers le haut
+        (ne jamais bloquer le pilotage). En cas de lecture échouée, la valeur
+        correspondante vaut None et _accumulate() dans storage.py gère cela
+        correctement (ne met à jour que les compteurs non-None).
         """
         moment = moment or datetime.now()
-        mem = _read_memory_percent()
-        rss_mb = _read_process_rss_mb()
+        try:
+            mem = _read_memory_percent()
+        except Exception:  # noqa: BLE001 - ne jamais bloquer le pilotage
+            mem = None
+            print("[mémoire] Erreur lecture _read_memory_percent")
+        try:
+            rss_mb = _read_process_rss_mb()
+        except Exception:  # noqa: BLE001 - ne jamais bloquer le pilotage
+            rss_mb = None
+            print("[mémoire] Erreur lecture _read_process_rss_mb")
         self.store.add_sample(0, mem, rss_mb, None, moment)
 
     def _track_missing(self, device_type: str, seen: set[int]) -> None:

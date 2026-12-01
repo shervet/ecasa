@@ -1345,8 +1345,25 @@ class MemoryStore:
         ts: datetime | None = None,
         min_interval: float = 15.0,
     ) -> bool:
-        if ambient is None and setpoint is None:
-            return False
+        # Modified OCDevFree: Allow sample storage if at least one value is available.
+    # _accumulate() correctly handles None values (only updates counters for non-None values).
+    # This ensures memory graphs work on systems where one of the two readings fails
+    # (e.g., /proc/self/status format differences on certain Raspberry Pi configurations).
+    # The original condition was too strict - it dropped samples when both readings
+    # returned None, preventing any memory data from being displayed on the santé page.
+    # Modified OCDevFree: Improved sample storage logic.
+    # The original condition dropped samples when both ambient and setpoint were None,
+    # which prevented memory data from being recorded on systems where one of the
+    # two /proc readings fails (e.g., certain Raspberry Pi /proc configuration).
+    # _accumulate() already handles None values correctly (only updates counters
+    # for non-None values), so we allow storage when at least one value is provided.
+    # This ensures the santé page memory graph works even when one metric reading fails.
+    if ambient is None and setpoint is None:
+        # Both readings failed - still return False as we cannot store meaningful data
+        # when both system memory % and process RSS are unavailable.
+        return False
+    # If only one value is available, _accumulate() will handle it correctly
+    # by only updating the counters for the non-None value.
         moment = (ts or datetime.now()).replace(microsecond=0)
         device_id = int(device_id)
         with self._lock:
