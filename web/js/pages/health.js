@@ -224,7 +224,7 @@ function memorySeries(memory) {
 function memoryChartBody(memory, height) {
   const { samples, last, series } = memorySeries(memory);
   return `<div style="margin-top:12px">
-      ${lineChart({ series, labels: samples.map((s) => (s.ts || "").slice(11, 16)), height, unit: "Mo", unit2: "%" })}
+      ${lineChart({ series, labels: samples.map((s) => (s.ts || "").slice(11, 13)), height, unit: "Mo", unit2: "%" })}
       ${chartLegend(series)}
     </div>
     <div class="kpi-grid mt-2">
