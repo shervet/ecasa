@@ -2696,6 +2696,11 @@ _CPU_HISTORY = []
 _CPU_HISTORY_LOCK = threading.Lock()
 _CPU_HISTORY_MAX = 60
 
+# ------------------------------------------------------------ mémoire (60 points)
+_MEMORY_HISTORY = []
+_MEMORY_HISTORY_LOCK = threading.Lock()
+_MEMORY_HISTORY_MAX = 60
+
 
 def _read_cpu_load():
     """Charge CPU en pourcentage (moyenne sur 1 min, ramenée au nombre de cœurs)."""
@@ -2776,6 +2781,44 @@ def cpu_history_snapshot():
     }
 
 
+def memory_sample(now=None):
+    """Prend une mesure mémoire et l'ajoute à l'historique (60 points max)."""
+    now = now or datetime.now()
+    try:
+        mem = _read_memory_percent()
+        rss_mb = _read_process_rss_mb()
+    except Exception:
+        return None
+    if mem is None and rss_mb is None:
+        return None
+    sample = {
+        "ts": now.isoformat(timespec="seconds"),
+        "percent": mem,
+        "rss_mb": rss_mb,
+    }
+    with _MEMORY_HISTORY_LOCK:
+        _MEMORY_HISTORY.append(sample)
+        if len(_MEMORY_HISTORY) > _MEMORY_HISTORY_MAX:
+            del _MEMORY_HISTORY[:len(_MEMORY_HISTORY) - _MEMORY_HISTORY_MAX]
+    return sample
+
+
+def memory_history_snapshot():
+    """Historique mémoire prêt pour l'interface (60 dernières minutes)."""
+    with _MEMORY_HISTORY_LOCK:
+        samples = list(_MEMORY_HISTORY)
+    return {
+        "samples": [
+            {
+                "ts": item["ts"],
+                "percent": item["percent"],
+                "rss_mb": item["rss_mb"],
+            }
+            for item in samples
+        ],
+    }
+
+
 class CpuSampler:
     """Fil de fond : échantillonne le CPU toutes les minutes (60 points)."""
 
@@ -2803,6 +2846,35 @@ class CpuSampler:
                 cpu_sample()
             except Exception as err:  # noqa: BLE001
                 print("[cpu] échantillon impossible : %s" % err)
+
+
+class MemorySampler:
+    """Fil de fond : échantillonne la mémoire toutes les minutes (60 points)."""
+
+    def __init__(self, interval=60.0):
+        self.interval = interval
+        self._stop = threading.Event()
+        self._thread = None
+
+    def start(self):
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._loop, name="memory-sampler", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+
+    def _loop(self):
+        memory_sample()
+        while not self._stop.wait(self.interval):
+            try:
+                memory_sample()
+            except Exception as err:  # noqa: BLE001
+                print("[mémoire] échantillon impossible : %s" % err)
 
 
 # -------------------------------------------------------- utilisation disque
@@ -4087,6 +4159,13 @@ class Handler(BaseHTTPRequestHandler):
                     ],
                 },
             )
+            return
+
+        if method == "GET" and path == "/api/stats/memory-realtime":
+            # Historique mémoire temps réel (60 dernières minutes, échantillonnage minute par minute)
+            # Utilisé par le graphique de mémoire dans la page santé.
+            history = memory_history_snapshot()
+            self._json(200, history)
             return
 
         if method == "GET" and path == "/api/energy":
@@ -5575,6 +5654,11 @@ def main() -> None:
     app.cpu_sampler = cpu_sampler
     cpu_sampler.start()
 
+    # Échantillonnage mémoire : une mesure par minute, 60 points conservés en mémoire.
+    memory_sampler = MemorySampler()
+    app.memory_sampler = memory_sampler
+    memory_sampler.start()
+
     mdns_announcer = None
     if not bool(config.get("mock")):
         mdns_announcer = start_mdns(port)
@@ -5623,6 +5707,7 @@ def main() -> None:
         daily_sync.stop()
         update_watch.stop()
         cpu_sampler.stop()
+        memory_sampler.stop()
         if mdns_announcer is not None:
             mdns_announcer.stop()
         engine.stop()

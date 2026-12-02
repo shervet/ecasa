@@ -65,7 +65,7 @@ async function load() {
     const [state, tailscale, memory, appMemory] = await Promise.all([
       get("/api/state").catch(() => null),
       get("/api/tailscale/status").catch(() => null),
-      get("/api/stats/memory?range=all").catch(() => null),
+      get("/api/stats/memory-realtime").catch(() => null),
       get("/api/stats/app-memory?range=all").catch(() => null),
     ]);
     if (id !== requestId) return;
