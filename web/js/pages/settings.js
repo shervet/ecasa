@@ -459,7 +459,7 @@ function planningSection() {
       <div style="margin-top:8px">${schoolSection()}</div>
     </details>
     <details class="stack sub-section" id="det-planning-pronote">
-      <summary class="card-title summary-row" style="cursor:pointer">${icon("school", 16)} Pronote<span class="summary-switch">${deviceSwitch('data-pronote-enabled-toggle', pronoteEnabled, pronoteEnabled ? "Désactiver Pronote" : "Activer Pronote")}</span></summary>
+      <summary class="card-title summary-row" style="cursor:pointer">${icon("school", 16)} Pronote<span class="tiny muted" id="pronoteTravelBadge">trajet ${escapeHtml(String(c.pronote_travel_minutes ?? 20))} min</span><span class="summary-switch">${deviceSwitch('data-pronote-enabled-toggle', pronoteEnabled, pronoteEnabled ? "Désactiver Pronote" : "Activer Pronote")}</span></summary>
       <div style="margin-top:8px">${pronoteSection()}</div>
     </details>`
   );
@@ -1537,6 +1537,20 @@ function bind() {
     };
     pronoteAuto.addEventListener("change", syncPronoteHour);
     syncPronoteHour();
+  }
+
+  // Le temps de trajet est dans une sous-section repliée : on affiche sa
+  // valeur dans le résumé pour qu'elle reste visible (et à jour) sans avoir
+  // à déplier Pronote.
+  const travelInput = root.querySelector('#sec-pronote [data-key="pronote_travel_minutes"]');
+  const travelBadge = root.querySelector('#pronoteTravelBadge');
+  if (travelInput && travelBadge) {
+    const syncTravelBadge = () => {
+      const value = Number(travelInput.value);
+      travelBadge.textContent = `trajet ${Number.isFinite(value) ? value : 0} min`;
+    };
+    travelInput.addEventListener("input", syncTravelBadge);
+    syncTravelBadge();
   }
 
   root.querySelectorAll("[data-brand-toggle]").forEach((input) => {
