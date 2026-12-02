@@ -1,0 +1,70 @@
+# eCasa — pilotage thermique local
+
+## Goal
+Self-hosted Python web app (PWA) driving Atlantic/Cozytouch heating + AC, Schneider
+Wiser, Daikin/Bosch/Netatmo/Mitsubishi, weekly schedule (weeks A/B), Pronote import,
+energy stats, logs and backup. Runs on a Raspberry Pi next to the house.
+
+## Stack
+- Backend: Python 3 stdlib only (`python -m ecasa.main`), 2 optional deps (pronotepy, Bosch cert).
+- Front-end: vanilla JS PWA in `web/` (service worker, no build step).
+- Deploy: systemd unit `systemd/ecasa.service`, install via `install-pi.sh`.
+- Remote: GitHub `https://github.com/shervet/ecasa.git`, branch `main`.
+
+## Layout
+- `ecasa/` — main.py (HTTP server + API), engine.py (control loop), storage.py (RAM state,
+  debounced `data/state.json`, 15-min buckets → `data/history/`), energy/stats/pronote/connectors.
+- `web/` — index.html, css/, js/, sw.js.
+- `docs/` — installation, configuration, api, depannage, pronote, equipements.
+- `tests/` — unittest suite.
+- `config.json` — secrets + runtime settings (port 8780, host 0.0.0.0). Never commit.
+
+## Commands
+- Local run (Windows): `run.bat` / `stop.bat` — **never run locally**: `config.json` has
+  `mock: false`, it would drive the real devices.
+- Tests: `python -m unittest discover` / `.venv/Scripts/python.exe -m pytest tests/`
+- Syntax gate: `python -m compileall -q ecasa`
+- Pi: `sudo systemctl restart ecasa` · `journalctl -u ecasa -n 50 --no-pager`
+- Deploy: `git pull` + restart (or `POST /api/update/apply` when the app is up).
+- Health: `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8780/api/health`
+
+## Instances
+- Live Pi: `http://192.168.8.133:8780` (was 192.168.8.132 — DHCP change), code at
+  `/home/admin/ecasa`, systemd user `admin`.
+- Active Windows work copy: `C:\HAL\Mes Projets\ecasa`.
+- `C:\HAL\ecasa` is a STALE clone (28 Nov 2026) — do not deploy from it.
+
+## Decisions
+- 2026-12-01: Reverted commit `b25c1b5` ("OCDevFree: Fix memory graph issue") — it pasted 19
+  comment/code lines dedented to class level inside `MemoryStore.add_sample()`, producing
+  `IndentationError: expected an indented block after function definition on line 1339`.
+  `ecasa.main` imports `storage` at module load → crash loop every 5 s, port 8780 dead.
+  The patch was also a semantic no-op. Fix commit `32ee46e` restores blob `cb379e2`.
+- Verification rule adopted: an AI-generated patch to `ecasa/` must pass
+  `python -m compileall -q ecasa` **before** commit; `git pull` on the Pi makes any syntax
+  error a hard outage (no partial start, no web UI to roll back).
+
+## Known issues
+- Memory graph samples go through `add_sample(0, mem%, rssMB)` and still honour the 15 s
+  `min_interval`; `d32940a6` did not actually remove that limit.
+- Pi IP is DHCP-assigned (`.132` → `.133`). Android source is already correct:
+  `ecasa-app/app/build.gradle.kts` `ECASA_LAN_URL` defaults to `http://192.168.8.133:8780`
+  (overridable with `-PecasaLanUrl=…`), and the 28/11 build (versionCode 12, v0.4.7) embeds
+  `.133` (verified by dex scan; `.132` absent). **But** the delivered copy
+  `C:\HAL\workspace\ecasa-app-0.4.7.apk` is the 23/11 build and still embeds `.132` — it was
+  never refreshed from `ecasa-app/app/build/outputs/apk/debug/`. `ecasa-app-apk\` also holds
+  stale artifacts (20/11, 14/11).
+- `C:\HAL\Mes Projets\ecasa-app` is owned by user `Seb`, so git refuses to operate as `Admin`
+  ("dubious ownership"): needs `git config --global --add safe.directory 'C:/HAL/Mes Projets/ecasa-app'`.
+
+## Incident log
+- 2026-12-01 13:05 — Outage closed. Pi pulled `32ee46e`; service auto-restarted
+  (`Restart=always`). Verified from the dev machine: `/api/health` 200, `/api/system/health`
+  `ok:true` pid 2752 `mock:false`, `engine_enabled=1` presence=present week=A,
+  `status.last_poll=13:05:07` no error, 5 devices reporting real temperatures,
+  `sw.js` VERSION `ecasa-v120`. Downtime ≈ 12:48 → 13:05 (crash loop, restart counter 153+).
+
+## Next steps
+- Consider moving the memory-graph fix into `_record_memory` (engine.py) instead of
+  loosening `add_sample()` semantics.
+- Add a pre-commit/CI gate running `compileall` + unittest on push.

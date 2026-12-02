@@ -55,6 +55,10 @@ DEFAULT_SETTINGS = {
     "absence_until": "",
     # Avance maximale du prechauffage intelligent, en minutes.
     "preheat_max_minutes": "120",
+    # Thème personnalisé (couleur hexadécimale, ex: '#ff6b6b')
+    "customTheme": "",
+    # Thème du système (auto | light | dark)
+    "theme": "auto",
 }
 
 VALID_MODES = ("off", "auto", "cool", "heat", "dry", "fan")

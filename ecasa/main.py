@@ -5214,6 +5214,8 @@ class Handler(BaseHTTPRequestHandler):
                     "preheat_max_minutes",
                     "atlantic_fan_default",
                     "atlantic_airflow_default",
+                    "theme",
+                    "customTheme",
                 )
             ):
                 app.engine.tick(force=True)

@@ -1634,9 +1634,23 @@ function bind() {
   });
 
   root.querySelectorAll("[data-theme]").forEach((button) => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", async () => {
       const theme = button.dataset.theme;
       setPref("theme", theme);
+      // Synchroniser avec store.prefs.customTheme et localStorage.ecasa-settings
+      const serverSettings = { theme };
+      if (theme !== "auto") {
+        store.prefs.customTheme = theme;
+      } else {
+        delete store.prefs.customTheme;
+      }
+      localStorage.setItem("ecasa-settings", JSON.stringify(store.prefs));
+      // Synchroniser avec le serveur
+      try {
+        const settings = await put("/api/settings", serverSettings);
+        if (!store.state) { store.state = {}; }
+        store.state.settings = {...(store.state?.settings || {}), ...settings?.settings};
+      } catch (e) { /* ignore si serveur non joignable */ }
       window.dispatchEvent(new CustomEvent("ecasa:theme", { detail: theme }));
       root.querySelectorAll("[data-theme]").forEach((item) => item.classList.toggle("is-active", item === button));
     });

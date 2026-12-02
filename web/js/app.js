@@ -412,10 +412,18 @@ async function boot() {
     console.error(err);
   }
 
-  // Charger le thème personnalisé depuis localStorage AVANT d'appliquer
+  // Charger le thème depuis le serveur (priorité) ou localStorage
   const savedPrefs = JSON.parse(localStorage.getItem("ecasa-settings") || "{}");
-  if (savedPrefs.customTheme && store.prefs) {
-    store.prefs.customTheme = savedPrefs.customTheme;
+  const savedTheme = store.state?.settings?.theme || savedPrefs.theme;
+  const savedCustomTheme = savedPrefs.customTheme || store.state?.settings?.customTheme;
+  if (savedTheme && store.prefs) {
+    store.prefs.theme = savedTheme;
+  }
+  if (savedCustomTheme && store.prefs) {
+    store.prefs.customTheme = savedCustomTheme;
+    // Appliquer le thème personnalisé immédiatement
+    const html = document.documentElement;
+    html.dataset.themeColor = savedCustomTheme;
   }
 
   if (!store.state) {
@@ -438,12 +446,6 @@ async function boot() {
   window.refreshWeather = refreshWeather;
   refreshWeather();
   setInterval(refreshWeather, 30 * 60 * 1000);
-  
-  // Appliquer le thème personnalisé chargé depuis localStorage
-  if (store.prefs?.customTheme) {
-    const html = document.documentElement;
-    html.dataset.themeColor = store.prefs.customTheme;
-  }
 }
 
 boot();
