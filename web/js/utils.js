@@ -260,6 +260,20 @@ export function modeColor(mode) {
   return MODE_COLORS[mode] || "var(--primary)";
 }
 
+/* --------------------------------------------------------------- couleur température */
+
+export const TEMP_COLORS = {
+  cold: "color-mix(in srgb, var(--cool) 20%, transparent)",
+  warm: "color-mix(in srgb, var(--warm) 20%, transparent)",
+  stop: "var(--faint)",
+};
+
+export function tempColor(temp) {
+  if (temp == null || isNaN(Number(temp))) return TEMP_COLORS.stop;
+  if (Number(temp) <= 17) return TEMP_COLORS.cold;
+  return TEMP_COLORS.warm;
+}
+
 export function describeSlot(slot, meta) {
   if (!slot) return "Aucun réglage";
   const label = modeLabel(slot.mode, meta);

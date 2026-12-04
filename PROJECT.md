@@ -43,6 +43,11 @@ energy stats, logs and backup. Runs on a Raspberry Pi next to the house.
 - Verification rule adopted: an AI-generated patch to `ecasa/` must pass
   `python -m compileall -q ecasa` **before** commit; `git pull` on the Pi makes any syntax
   error a hard outage (no partial start, no web UI to roll back).
+- 2026-12-04: Temperature-based color zones for planning. Added `tempColor()` function in
+  `web/js/utils.js` to return pastel colors based on temperature thresholds (≤17°C = cool blue,
+  >17°C = warm orange, off = faint gray). Updated `planning.js` to use `tempColor(slot.temp)`
+  instead of `modeColor(slot.mode)` for slot background colors. Removed unused `modeColor`
+  import.
 
 ## Known issues
 - Memory graph samples go through `add_sample(0, mem%, rssMB)` and still honour the 15 s

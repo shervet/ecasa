@@ -15,7 +15,7 @@ import {
   fmtTemp,
   isoDay,
   minutesToTime,
-  modeColor,
+  tempColor,
   modeLabel,
   modesList,
   deviceForMode,
@@ -635,7 +635,7 @@ function paintRooms() {
         for (const slot of items) {
           const end = slotEnd(slots, slot);
           const slotIndex = slots.indexOf(slot);
-          rows += '<button type="button" class="week-slot" data-target="' + t.id + '" data-day="' + index + '" data-slotindex="' + slotIndex + '"' + (dayLocked ? ' disabled' : '') + ' style="--slot-color:' + modeColor(slot.mode) + '">';
+          rows += '<button type="button" class="week-slot" data-target="' + t.id + '" data-day="' + index + '" data-slotindex="' + slotIndex + '"' + (dayLocked ? ' disabled' : '') + ' style="--slot-color:' + tempColor(slot.temp) + '">';
           rows += '<span class="week-slot-time">' + escapeHtml(slot.time) + (end ? "\u2013" + escapeHtml(end) : "") + '</span>';
           rows += '<span class="week-slot-temp">' + fmtTemp(slot.temp) + ' °C</span>';
           rows += '<span class="week-slot-mode">' + escapeHtml(modeLabel(slot.mode, store.meta)) + '</span>';
