@@ -61,6 +61,7 @@ from .engine import (
     _caps,
     _mode_value,
     _read_memory_percent,
+    _read_memory_used_mb,
     _read_process_rss_mb,
     absence_active,
     device_name,
@@ -2789,14 +2790,16 @@ def memory_sample(now=None):
     try:
         mem = _read_memory_percent()
         rss_mb = _read_process_rss_mb()
+        used_mb = _read_memory_used_mb()
     except Exception:
         return None
-    if mem is None and rss_mb is None:
+    if mem is None and rss_mb is None and used_mb is None:
         return None
     sample = {
         "ts": now.isoformat(timespec="seconds"),
         "percent": mem,
         "rss_mb": rss_mb,
+        "used_mb": used_mb,
     }
     with _MEMORY_HISTORY_LOCK:
         _MEMORY_HISTORY.append(sample)
@@ -2815,6 +2818,7 @@ def memory_history_snapshot():
                 "ts": item["ts"],
                 "percent": item["percent"],
                 "rss_mb": item["rss_mb"],
+                "used_mb": item.get("used_mb"),
             }
             for item in samples
         ],

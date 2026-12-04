@@ -203,6 +203,33 @@ def _read_process_rss_mb() -> float | None:
     return None
 
 
+def _read_memory_used_mb() -> float | None:
+    """RAM système utilisée en Mo, lue dans /proc/meminfo.
+
+    used = MemTotal - MemAvailable (même convention que free/htop).
+    Lecture locale uniquement, aucune requête réseau. Retourne None si
+    indisponible (Windows sans /proc, conteneur restreint, etc.).
+    """
+    try:
+        if not os.path.isfile("/proc/meminfo"):
+            return None
+        values: dict[str, int] = {}
+        with open("/proc/meminfo", "r", encoding="utf-8") as handle:
+            for line in handle:
+                key, _, rest = line.partition(":")
+                parts = rest.split()
+                if parts and parts[0].isdigit():
+                    values[key] = int(parts[0])
+        total = values.get("MemTotal")
+        if not total:
+            return None
+        available = values.get("MemAvailable") or values.get("MemFree") or 0
+        return round((total - available) / 1024.0, 1)
+    except OSError:  # noqa: BLE001
+        pass
+    return None
+
+
 def device_name(device: dict, caps: dict) -> str:
     room = caps.get(154)
     for key in ("customName", "name", "longName"):

@@ -214,7 +214,7 @@ function memorySeries(memory) {
   const last = samples[samples.length - 1] || {};
   const series = [
     { key: "rss", label: "eCasa (Mo)", color: "var(--warm)", values: samples.map((s) => s.rss_mb) },
-    { key: "percent", label: "RAM système (%)", color: "var(--primary)", values: samples.map((s) => s.percent), y2: true },
+    { key: "used", label: "RAM système (Mo)", color: "var(--primary)", values: samples.map((s) => s.used_mb) },
   ];
   return { samples, last, series };
 }
@@ -222,12 +222,12 @@ function memorySeries(memory) {
 function memoryChartBody(memory, height) {
   const { samples, last, series } = memorySeries(memory);
   return `<div style="margin-top:12px">
-      ${lineChart({ series, labels: samples.map((s) => (s.ts || "").slice(11, 13)), height, unit: "Mo", unit2: "%" })}
+      ${lineChart({ series, labels: samples.map((s) => (s.ts || "").slice(11, 13)), height, unit: "Mo" })}
       ${chartLegend(series)}
     </div>
     <div class="kpi-grid mt-2">
       ${kpi("server", "eCasa (actuelle)", last.rss_mb != null ? `${last.rss_mb} Mo` : "—")}
-      ${kpi("memory", "RAM système", last.percent != null ? `${last.percent} %` : "—")}
+      ${kpi("memory", "RAM système (utilisée)", last.used_mb != null ? `${last.used_mb} Mo` : "—")}
       ${kpi("history", "Relevés", samples.length)}
     </div>`;
 }
