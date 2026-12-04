@@ -60,6 +60,8 @@ from .engine import (
     Engine,
     _caps,
     _mode_value,
+    _read_memory_percent,
+    _read_process_rss_mb,
     absence_active,
     device_name,
     presence_status,

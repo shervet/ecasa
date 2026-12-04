@@ -62,14 +62,13 @@ async function load() {
     if (id !== requestId) return;
     // Métriques CPU (60 points), mémoire eCasa, et Tailscale sont facultatives :
     // un échec sur l'un d'eux ne doit pas masquer le reste de la page.
-    const [state, tailscale, memory, appMemory] = await Promise.all([
+    const [state, tailscale, memory] = await Promise.all([
       get("/api/state").catch(() => null),
       get("/api/tailscale/status").catch(() => null),
       get("/api/stats/memory-realtime").catch(() => null),
-      get("/api/stats/app-memory?range=all").catch(() => null),
     ]);
     if (id !== requestId) return;
-    paint(health, state?.cpu, tailscale, health.network, memory, appMemory);
+    paint(health, state?.cpu, tailscale, health.network, memory);
   } catch (err) {
     if (id !== requestId) return;
     host.innerHTML = `<div class="card card-pad">
@@ -80,7 +79,7 @@ async function load() {
   }
 }
 
-function paint(health, cpu, tailscale, network, memory, appMemory) {
+function paint(health, cpu, tailscale, network, memory) {
   const host = root?.querySelector("#healthContent");
   if (!host || !health) return;
 
@@ -99,7 +98,6 @@ function paint(health, cpu, tailscale, network, memory, appMemory) {
     ${cardApp(app, network)}
     ${cardSystem(system, cpu)}
     ${cardMemory(memory)}
-    ${cardAppMemory(appMemory)}
     ${cardPower(power)}
     ${cardServices(engine, pronote, atlantic)}
     ${cardStorage(storage)}
@@ -266,32 +264,6 @@ function openMemoryModal(memory) {
   };
   overlay.querySelector("[data-modal-close]")?.addEventListener("click", close);
   document.addEventListener("keydown", onKey);
-}
-
-function cardAppMemory(appMemory) {
-  if (!appMemory) return "";
-  const samples = appMemory.samples || [];
-  if (!samples.length) return "";
-  const last = samples[samples.length - 1] || {};
-  const series = [
-    { key: "rss", label: "Application (Mo)", color: "var(--cool)", values: samples.map((s) => s.rss_mb), area: true },
-    { key: "heap", label: "Heap utilisé (%)", color: "var(--primary)", values: samples.map((s) => s.heap_percent), y2: true },
-  ];
-  return cardShell(
-    "activity",
-    "Mémoire application",
-    "Évolution de la consommation mémoire de eCasa lui-même",
-    "",
-    `<div style="margin-top:12px">
-      ${lineChart({ series, labels: samples.map((s) => fmtDateTime(s.ts)), height: 380, unit: "Mo", unit2: "%" })}
-      ${chartLegend(series)}
-    </div>
-    <div class="kpi-grid mt-2">
-      ${kpi("server", "Application (actuelle)", last.rss_mb != null ? `${last.rss_mb} Mo` : "—")}
-      ${kpi("memory", "Heap utilisé", last.heap_percent != null ? `${last.heap_percent} %` : "—")}
-      ${kpi("history", "Relevés", samples.length)}
-    </div>`
-  );
 }
 
 function cardPower(power) {
