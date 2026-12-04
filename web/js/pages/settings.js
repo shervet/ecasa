@@ -1895,7 +1895,7 @@ root.querySelector("#tsInstall")?.addEventListener("click", () => {
 
   // Gestionnaire de thème principal
   root.querySelector("#themePicker")?.querySelectorAll("[data-theme]").forEach((button) => {
-    button.addEventListener("click", (event) => {
+    button.addEventListener("click", async (event) => {
       const theme = button.dataset.theme;
       const html = document.documentElement;
       html.dataset.theme = resolveTheme(theme);
@@ -1921,7 +1921,7 @@ root.querySelector("#tsInstall")?.addEventListener("click", () => {
   }
 
   root.querySelector("#customThemePicker")?.querySelectorAll("[data-theme-custom]").forEach((button) => {
-    button.addEventListener("click", (event) => {
+    button.addEventListener("click", async (event) => {
       const theme = button.dataset.themeCustom;
       const html = document.documentElement;
       
