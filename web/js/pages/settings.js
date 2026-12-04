@@ -1637,13 +1637,9 @@ function bind() {
     button.addEventListener("click", async () => {
       const theme = button.dataset.theme;
       setPref("theme", theme);
-      // Synchroniser avec store.prefs.customTheme et localStorage.ecasa-settings
+      // Ne touche PAS à customTheme : clair/sombre et la couleur personnalisée
+      // sont deux réglages indépendants.
       const serverSettings = { theme };
-      if (theme !== "auto") {
-        store.prefs.customTheme = theme;
-      } else {
-        delete store.prefs.customTheme;
-      }
       localStorage.setItem("ecasa-settings", JSON.stringify(store.prefs));
       // Synchroniser avec le serveur
       try {
@@ -1934,14 +1930,21 @@ root.querySelector("#tsInstall")?.addEventListener("click", () => {
       html.classList.remove("theme-slate", "theme-ocean", "theme-sunrise", "theme-forest", "theme-pink");
       
       if (theme !== "auto") {
-        // Utiliser l'attribut data pour les thèmes
         html.dataset.themeColor = theme;
-        // SAUVEGARDER le thème personnalisé localement
         store.prefs.customTheme = theme;
-        localStorage.setItem("ecasa-settings", JSON.stringify(store.prefs));
       } else {
+        delete html.dataset.themeColor;
         delete store.prefs.customTheme;
       }
+      localStorage.setItem("ecasa-settings", JSON.stringify(store.prefs));
+      // Synchroniser avec le serveur : survit au nettoyage du cache local.
+      try {
+        const payload = await put("/api/settings", {
+          customTheme: theme === "auto" ? "" : theme,
+        });
+        if (!store.state) { store.state = {}; }
+        store.state.settings = { ...(store.state?.settings || {}), ...(payload?.settings || {}) };
+      } catch (e) { /* serveur non joignable : le cache local suffit */ }
       
       // Marquer l'option active
       root.querySelectorAll("#customThemePicker [data-theme-custom]").forEach((b) => {

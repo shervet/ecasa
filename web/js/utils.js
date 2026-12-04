@@ -262,14 +262,20 @@ export function modeColor(mode) {
 
 /* --------------------------------------------------------------- couleur température */
 
+/**
+ * Couleurs des zones de température du planning.
+ * Pleine intensité : le CSS applique lui-même le mélange pastel
+ * (`.week-slot` / `.agenda-slot` font un color-mix sur --slot-color).
+ */
 export const TEMP_COLORS = {
-  cold: "color-mix(in srgb, var(--cool) 20%, transparent)",
-  warm: "color-mix(in srgb, var(--warm) 20%, transparent)",
-  stop: "var(--faint)",
+  cold: "var(--cool)",       /* bleu marqué (< 17 °C) */
+  warm: "var(--series-6)",   /* rose marqué (> 17 °C) */
+  stop: "var(--faint)",      /* gris : arrêt */
 };
 
-export function tempColor(temp) {
-  if (temp == null || isNaN(Number(temp))) return TEMP_COLORS.stop;
+export function tempColor(temp, mode) {
+  if (mode === "off") return TEMP_COLORS.stop;
+  if (temp == null || Number.isNaN(Number(temp))) return TEMP_COLORS.stop;
   if (Number(temp) <= 17) return TEMP_COLORS.cold;
   return TEMP_COLORS.warm;
 }
