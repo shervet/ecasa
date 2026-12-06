@@ -189,6 +189,46 @@ class WebApiTests(_ApiTestBase):
             self.assertEqual(status, 400, value)
             self.assertIn("periods", payload["error"])
 
+    def test_wiser_energy_history_aggregates_day_week_month_year(self):
+        hist = Path(self.store.history_dir)
+        hist.mkdir(parents=True, exist_ok=True)
+        records = [
+            {"d": 1, "t": "2026-11-29T10:00", "e": 1.5},   # dimanche, W48
+            {"d": 3, "t": "2026-11-30T10:00", "e": 2.0},   # lundi, W49
+            {"d": 3, "t": "2026-12-06T10:00", "e": 0.5},   # dimanche, W49
+            {"d": 7, "t": "2026-12-07T10:00", "e": 4.0},   # lundi, W50
+            {"d": 7, "t": "pas-une-date", "e": 9.0},       # ignoré
+            {"d": 7, "t": "2026-12-08T10:00", "e": -2.0},  # delta négatif ignoré
+        ]
+        (hist / "energy.jsonl").write_text(
+            "\n".join(json.dumps(record) for record in records) + "\n",
+            encoding="utf-8",
+        )
+
+        status, payload = self.call("GET", "/api/energy/history?period=week")
+        self.assertEqual(status, 200)
+        weeks = {row["week"]: row for row in payload["weekly"]}
+        self.assertEqual(weeks["2026-W48"]["total_kwh"], 1.5)
+        self.assertEqual(weeks["2026-W49"]["total_kwh"], 2.5)
+        self.assertEqual(weeks["2026-W49"]["start"], "2026-11-30")
+        self.assertEqual(weeks["2026-W49"]["label"], "S49")
+        self.assertEqual(weeks["2026-W50"]["total_kwh"], 4.0)
+
+        status, payload = self.call("GET", "/api/energy/history?period=day")
+        days = {row["date"]: row["total_kwh"] for row in payload["daily"]}
+        self.assertEqual(days["2026-11-30"], 2.0)
+        self.assertEqual(days["2026-12-06"], 0.5)
+        self.assertNotIn("2026-12-08", days)
+
+        status, payload = self.call("GET", "/api/energy/history?period=month")
+        months = {row["month"]: row["total_kwh"] for row in payload["monthly"]}
+        self.assertEqual(months["2026-11"], 3.5)
+        self.assertEqual(months["2026-12"], 4.5)
+
+        status, payload = self.call("GET", "/api/energy/history?period=year")
+        years = {row["year"]: row["total_kwh"] for row in payload["yearly"]}
+        self.assertEqual(years["2026"], 8.0)
+
     def test_link_endpoint_copies_then_detach_keeps_copy(self):
         status, payload = self.call(
             "PUT", "/api/model-links/1", {"model_id": self.model_id}

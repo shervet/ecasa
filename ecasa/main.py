@@ -4229,19 +4229,25 @@ class Handler(BaseHTTPRequestHandler):
             if period not in ("day", "week", "month", "year"):
                 self._json(400, {"error": "Période invalide (day/week/month/year)"})
                 return
+            empty = {"daily": [], "weekly": [], "monthly": [], "yearly": []}
             hist_dir = getattr(self.app.store, "history_dir", None)
             if not hist_dir:
-                self._json(200, {"daily": [], "weekly": [], "monthly": [], "yearly": []})
+                self._json(200, empty)
                 return
             energy_file = Path(hist_dir) / "energy.jsonl"
             if not energy_file.is_file():
-                self._json(200, {"daily": [], "weekly": [], "monthly": [], "yearly": []})
+                self._json(200, empty)
                 return
-            # Lecture du fichier et agrégation
+
+            # Le fichier contient une ligne par delta de compteur Wiser :
+            # {"d": actionneur, "t": "AAAA-MM-JJTHH:MM", "e": kWh}.
+            # On agrège par jour, semaine ISO, mois et année.
             from collections import defaultdict
             import json as _json
+
             daily: dict[str, float] = defaultdict(float)
             weekly: dict[str, float] = defaultdict(float)
+            week_start: dict[str, str] = {}
             monthly: dict[str, float] = defaultdict(float)
             yearly: dict[str, float] = defaultdict(float)
             try:
@@ -4252,40 +4258,53 @@ class Handler(BaseHTTPRequestHandler):
                             continue
                         try:
                             rec = _json.loads(line)
-                        except _json.JSONDecodeError:
+                            day = date.fromisoformat(str(rec.get("t"))[:10])
+                            value = float(rec.get("e") or 0)
+                        except (ValueError, TypeError, _json.JSONDecodeError):
                             continue
-                        dev = rec.get("d")
-                        ts = rec.get("t")
-                        if dev is None or ts is None:
+                        if value <= 0:
                             continue
-                        try:
-                            # parser le timestamp ISO simple YYYY-MM-DDTHH:MM
-                            date_part, time_part = ts.split("T", 1)
-                            hour_min = time_part[:5]  # HH:MM
-                            # on associe à la journée courante
-                            d_key = date_part
-                            m_key = f"{date_part[:4]}-{date_part[5:7]}"  # AAAA-MM
-                            y_key = date_part[:4]  # AAAA
-                            # on peut aussi grouper en semaine ISO plus tard
-                            # ici on stocke brute par date
-                            val = float(rec.get("e", 0))
-                            daily[d_key] += val
-                            monthly[m_key] += val
-                            yearly[y_key] += val
-                        except Exception:
-                            continue
+                        day_key = day.isoformat()
+                        iso = day.isocalendar()
+                        week_key = f"{iso.year}-W{iso.week:02d}"
+                        daily[day_key] += value
+                        weekly[week_key] += value
+                        week_start.setdefault(
+                            week_key,
+                            (day - timedelta(days=day.weekday())).isoformat(),
+                        )
+                        monthly[f"{day.year:04d}-{day.month:02d}"] += value
+                        yearly[f"{day.year:04d}"] += value
             except OSError:
-                pass
-            # Construire réponse avec listes triées
-            daily_list = sorted(daily.items(), key=lambda x: x[0])
-            weekly_list = []  # could compute ISO weeks later
-            monthly_list = sorted(monthly.items(), key=lambda x: x[0])
-            yearly_list = sorted(yearly.items(), key=lambda x: x[0])
+                self._json(200, empty)
+                return
+
+            def _round(value: float) -> float:
+                return round(value, 3)
+
+            weekly_list = [
+                {
+                    "week": key,
+                    "label": f"S{int(key[-2:])}",
+                    "start": week_start.get(key),
+                    "total_kwh": _round(total),
+                }
+                for key, total in sorted(weekly.items())
+            ]
             self._json(200, {
-                "daily": [{"date": k, "total_kwh": v} for k, v in daily_list],
+                "daily": [
+                    {"date": key, "total_kwh": _round(total)}
+                    for key, total in sorted(daily.items())
+                ],
                 "weekly": weekly_list,
-                "monthly": [{"month": k, "total_kwh": v} for k, v in monthly_list],
-                "yearly": [{"year": k, "total_kwh": v} for k, v in yearly_list],
+                "monthly": [
+                    {"month": key, "total_kwh": _round(total)}
+                    for key, total in sorted(monthly.items())
+                ],
+                "yearly": [
+                    {"year": key, "total_kwh": _round(total)}
+                    for key, total in sorted(yearly.items())
+                ],
             })
             return
 

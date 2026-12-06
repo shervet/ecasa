@@ -15,7 +15,7 @@ import health from "./pages/health.js";
 
 // Le journal n'est plus dans le menu principal : il s'ouvre depuis
 // Réglages → Journal (route #/logs conservée).
-const PAGES = { home, planning, models, stats, logs, health };
+const PAGES = { home, planning, models, stats, settings, logs, health };
 
 const NAV = [
   { id: "home", label: "Accueil", icon: "home" },
@@ -161,12 +161,6 @@ async function mountRoute() {
       activeId = null;
       mountRoute();
     });
-  }
-  // Montage de la page Énergie (après les autres pages)
-  if (activeId === "energy") {
-    // S'assurer que le store a les rooms
-    if (!store.state?.rooms) store.state = { ...store.state, rooms: [] };
-    await energy.loadRooms();
   }
 
   view.scrollTop = 0;

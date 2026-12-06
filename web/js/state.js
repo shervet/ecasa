@@ -212,8 +212,10 @@ export function roomSummary(state, room) {
   if (!devices.length) return null;
 
   const primary = primaryDevice(state, room);
+  // La sonde Wiser fait référence (c'est elle que le moteur utilise pour le
+  // pilotage) : on la préfère à l'ambiance de la clim, souvent peu fiable.
   const ambients = devices
-    .map((d) => Number(d.current?.ambient ?? d.current?.wiser_ambient))
+    .map((d) => Number(d.current?.wiser_ambient ?? d.current?.ambient))
     .filter((value) => Number.isFinite(value) && value > -50);
   const targets = devices
     .map((d) => (d.desired ? Number(d.desired.temp) : null))

@@ -20,3 +20,6 @@ Thumbs.db
 
 # Scripts de developpement locaux (non publies)
 /test_*.py
+
+# Artefacts Playwright (diagnostic local)
+.playwright-mcp/

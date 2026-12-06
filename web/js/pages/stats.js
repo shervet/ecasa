@@ -66,45 +66,120 @@ const PERIOD_COUNTS = [5, 7, 12];
 let temperatureTooltipAbort = null;
 const hiddenTempSeries = new Set();
 const hiddenEnergySeries = new Set();
-// Nouvelle consommation énergie Wiser
-let energyPeriod = "day";               // période courante : day|week|month|year
-let energyData = null;                   // réponse de l'API /api/energy/history
-let energyChartCanvas = null;            // référence DOM du canvas de la conso
+// ---- Consommation électrique des actionneurs Wiser ----
+const WISER_PERIODS = [
+  ["day", "Jour"],
+  ["week", "Semaine"],
+  ["month", "Mois"],
+  ["year", "Année"],
+];
+const WISER_LIMITS = { day: 14, week: 12, month: 12, year: 8 };
+let wiserPeriod = readPref("stats.wiserPeriod", "day") || "day";
+let wiserRequestId = 0;
 
-// ---- Affichage de la consommation électrique dans l'onglet Statistiques ----
-async function loadEnergyHistory() {
+function wiserLabels(period, items) {
+  const MONTHS = [
+    "janv.", "févr.", "mars", "avr.", "mai", "juin",
+    "juil.", "août", "sept.", "oct.", "nov.", "déc.",
+  ];
+  return items.map((item) => {
+    if (period === "day") {
+      const [, month, day] = String(item.date || "").split("-");
+      return day && month ? `${day}/${month}` : String(item.date || "");
+    }
+    if (period === "week") return item.label || "S?";
+    if (period === "month") {
+      const [year, month] = String(item.month || "").split("-");
+      return `${MONTHS[Number(month) - 1] || month} ${String(year || "").slice(2)}`;
+    }
+    return String(item.year || "");
+  });
+}
+
+async function loadWiserEnergy() {
+  const host = root?.querySelector("#energyContent");
+  if (!host) return;
+  const id = ++wiserRequestId;
+  host.innerHTML = `<div class="card card-pad">
+    <div class="boot" style="min-height:160px"><span class="spinner"></span><p>Chargement de la consommation…</p></div>
+  </div>`;
   try {
-    const payload = await get(`/api/energy/history?period=${energyPeriod}`);
-    // payload = { daily: [{date,total_kwh}, ...], weekly: [...], monthly: [...], yearly: [...] }
-    const periodData = payload[energyPeriod] || [];
-    // Calculer la consommation totale sur la période
-    let total = 0;
-    periodData.forEach(item => {
-      total += Number(item.total_kwh || item.e || 0) || 0;
-    });
-    // Insérer le graphique dans la section énergie du tableau de bord
-    const energySection = root?.querySelector("#energyContent");
-    if (!energySection) return;
-    const series = [{
-      key: "Conso",
-      label: "Consommation totale",
-      color: "#4e79a7",
-      values: [total]
-    }];
-    energySection.innerHTML = `
-      <div class="card card-pad">
-        <h4 class="card-title">Consommation ${energyPeriod.charAt(0).toUpperCase() + energyPeriod.slice(1)}</h4>
-        ${barChart({
-          labels: [energyPeriod.charAt(0).toUpperCase() + energyPeriod.slice(1)],
-          series: series,
-          unit: "kWh",
-          ariaLabel: `Consommation ${energyPeriod} – totale`
-        })}
-      </div>`;
-    energyChartCanvas = energySection.firstElementChild?.querySelector("svg");
+    const payload = await get(`/api/energy/history?period=${wiserPeriod}`);
+    if (id !== wiserRequestId) return;
+    paintWiserEnergy(payload);
   } catch (err) {
-    console.error("Erreur chargement consommation", err);
+    if (id !== wiserRequestId) return;
+    host.innerHTML = `<div class="card card-pad">
+      <div class="hint is-bad">${escapeHtml(err.message)}</div>
+      <button class="btn btn-sm mt-2" type="button" id="wiserEnergyRetry">${icon("refresh", 15)} Réessayer</button>
+    </div>`;
+    root.querySelector("#wiserEnergyRetry")?.addEventListener("click", loadWiserEnergy);
+    toastError(err);
   }
+}
+
+function paintWiserEnergy(payload) {
+  const host = root?.querySelector("#energyContent");
+  if (!host) return;
+
+  const key = {
+    day: "daily",
+    week: "weekly",
+    month: "monthly",
+    year: "yearly",
+  }[wiserPeriod] || "daily";
+  const all = Array.isArray(payload?.[key]) ? payload[key] : [];
+  const limit = WISER_LIMITS[wiserPeriod] || 12;
+  const items = all.slice(-limit);
+  const labels = wiserLabels(wiserPeriod, items);
+  const values = items.map((item) => Number(item.total_kwh) || 0);
+  const total = values.reduce((sum, value) => sum + value, 0);
+
+  const controls = `<div class="segmented" id="wiserPeriodPicker">
+    ${WISER_PERIODS.map(
+      ([value, label]) =>
+        `<button type="button" data-wiser-period="${value}" class="${value === wiserPeriod ? "is-active" : ""}">${label}</button>`
+    ).join("")}
+  </div>`;
+
+  // Les actionneurs Wiser exposent CurrentSummationDelivered : le fichier
+  // energy.jsonl se remplit à chaque delta positif du compteur.
+  const body = items.length
+    ? `<div class="row-between wrap" style="gap:10px;align-items:baseline">
+         <span class="tiny muted">${items.length} période${items.length > 1 ? "s" : ""} · total ${total.toFixed(1)} kWh</span>
+       </div>
+       ${barChart({
+         labels,
+         series: [{
+           key: "total",
+           label: "Consommation",
+           color: "var(--series-1)",
+           values,
+         }],
+         unit: "kWh",
+         ariaLabel: "Consommation électrique des actionneurs Wiser",
+       })}`
+    : `<div class="empty" style="padding:18px 0">
+         <span class="empty-icon">${icon("zap", 24)}</span>
+         <strong>Aucune consommation enregistrée</strong>
+         <p class="tiny muted">Les actionneurs Wiser n'ont pas encore signalé d'énergie consommée depuis la mise à jour. Le graphique se remplit dès que le chauffage consomme (compteur <code>CurrentSummationDelivered</code>).</p>
+       </div>`;
+
+  host.innerHTML = `<div class="card card-pad">
+    <div class="row-between wrap" style="gap:10px;align-items:center">
+      <h2 class="card-title">Consommation chauffage (Wiser)</h2>
+      ${controls}
+    </div>
+    ${body}
+  </div>`;
+
+  host.querySelectorAll("[data-wiser-period]").forEach((button) => {
+    button.addEventListener("click", () => {
+      wiserPeriod = button.dataset.wiserPeriod;
+      writePref("stats.wiserPeriod", wiserPeriod);
+      loadWiserEnergy();
+    });
+  });
 }
 
 export default {
@@ -151,6 +226,7 @@ export default {
           <div class="boot" style="min-height:240px"><span class="spinner"></span><p>Chargement des mesures…</p></div>
         </div>
         <div id="energyContent" class="mt-2"></div>
+        <div id="medEnergyContent" class="mt-2"></div>
       </div>
     `;
 
@@ -163,8 +239,10 @@ export default {
     });
 
     await load();
-    // La carte énergie charge en arrière-plan : un appel Enedis lent ne
-    // retarde pas l'affichage des courbes de température.
+    // Les deux cartes de consommation chargent en arrière-plan : un appel
+    // Enedis lent ne retarde pas l'affichage des courbes de température.
+    // #energyContent = actionneurs Wiser ; #medEnergyContent = compteur Enedis.
+    loadWiserEnergy();
     loadEnergy();
   },
 
@@ -243,7 +321,6 @@ async function load() {
     toastError(err);
   } finally {
     loading = false;
-    await loadEnergyHistory();
   }
 }
 
@@ -635,7 +712,7 @@ function fmtBucketLabel(bucket, range) {
 
 async function loadEnergy(refresh = false) {
   if (!root) return;
-  const host = root.querySelector("#energyContent");
+  const host = root.querySelector("#medEnergyContent");
   if (!host) return;
 
   const id = ++energyRequestId;
@@ -693,7 +770,7 @@ async function loadEnergy(refresh = false) {
 }
 
 function paintEnergy(payload) {
-  const host = root?.querySelector("#energyContent");
+  const host = root?.querySelector("#medEnergyContent");
   if (!host) return;
 
   energyPayload = payload;
