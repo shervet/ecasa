@@ -4229,8 +4229,11 @@ class Handler(BaseHTTPRequestHandler):
             if period not in ("day", "week", "month", "year"):
                 self._json(400, {"error": "Période invalide (day/week/month/year)"})
                 return
-            hist_dir = Path(ROOT) / "data" / "history"
-            energy_file = hist_dir / "energy.jsonl"
+            hist_dir = getattr(self.app.store, "history_dir", None)
+            if not hist_dir:
+                self._json(200, {"daily": [], "weekly": [], "monthly": [], "yearly": []})
+                return
+            energy_file = Path(hist_dir) / "energy.jsonl"
             if not energy_file.is_file():
                 self._json(200, {"daily": [], "weekly": [], "monthly": [], "yearly": []})
                 return
