@@ -206,9 +206,11 @@ affichées avec un avertissement.
 **Réglages → Appareils** — les connecteurs Atlantic, Wiser, Daikin, Bosch, Netatmo,
 Mitsubishi et Frisquet (bêta, inactif par défaut) :
 
-![Réglages Appareils](docs/screenshots/settings-devices.png)
-
-> La section Appareils comprend les panneaux des connecteurs : Atlantic/Cozytouch, Wiser, Daikin, Bosch, Netatmo, Mitsubishi et Frisquet (bêta, inactif par défaut). Chaque panneau est repliable et exposable un clin d'œil bêta pour Frisquet.
+> La section Appareils comprend les panneaux des connecteurs : Atlantic/Cozytouch, Wiser,
+> Daikin, Bosch, Netatmo, Mitsubishi et Frisquet (bêta, inactif par défaut). Chaque
+> panneau est repliable et exposable un clin d'œil bêta pour Frisquet. La capture
+> n'a pas pu être générée automatiquement — elle nécessiterait une configuration
+> spécifique (voir `docs/screenshots/README.md`).
 
 Et l'application installée sur téléphone (PWA, installable depuis le navigateur) :
 

@@ -9,9 +9,7 @@ consommation sont fictifs, aucune donnée personnelle n'apparaît.
 | `home.png` | Accueil : ambiance des pièces, consigne moyenne, prochain changement, statut serveur | 1440 × 900 |
 | `home-calendar.png` | Accueil : feuille « Planning · Pièce », calendrier hebdomadaire (blocs fusionnés sans trous) | 1440 × 900 |
 | `stats.png` | Statistiques : KPI, courbes ambiance / consigne / extérieur, section Santé (CPU, disque) | 1440 × 900 |
-| `stats-consommation.png` | Carte « Consommation électrique » (MyElectricalData Enedis) : vues Jour / Semaine / Mois / Année | 1128 × 934 |
 | `settings-pronote.png` | Réglages → Pronote (section complète, dont l'interrupteur « Retour direct ») | 928 × 1492 |
-| `settings-devices.png` | Réglages → Appareils : panneaux Atlantic, Wiser, Daikin, Bosch, Netatmo, Mitsubishi, Frisquet (bêta) | 1240 × 1400 |
 | `mobile-home.png` | Vue mobile (PWA) | 480 × 900 |
 
 > ⚠️ **Sécurité — ne jamais lancer `python -m ecasa.main` depuis un clone qui contient
@@ -22,11 +20,14 @@ consommation sont fictifs, aucune donnée personnelle n'apparaît.
 > météo et consommation.
 
 **Remarque sur la carte Wiser** : en simulation (sans Hub réel), le hub Wiser n'est
-pas connecté et la carte « Consommation chauffage (Wiser) » est masquée. La capture
-`stats-consommation.png` montre la carte Enedis quand `med_enabled` est activé et
-qu'un token valide est configuré. Pour obtenir une capture de la carte Wiser, il
-faudrait une configuration avec `wiser_enabled: true` et un `MockWiserClient` qui
-renvoie des actionneurs avec `current_summation_delivered` (travail non automatisé).
+pas connecté et la carte « Consommation chauffage (Wiser) » est masquée. Une capture
+de cette carte nécessiterait `wiser_enabled: true` avec un `MockWiserClient` qui
+fournit des actionneurs avec `current_summation_delivered`.
+
+**Remarque sur les réglages Appareils** : le panneau des connecteurs (Atlantic, Wiser,
+Daikin, Bosch, Netatmo, Mitsubishi, Frisquet) est accessible depuis `#/settings/devices`
+mais n'a pas pu être capturé automatiquement — une capture manuelle pourrait être
+nécessaire avec une configuration adaptée.
 
 ## Refaire les captures
 
