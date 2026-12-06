@@ -3761,6 +3761,7 @@ async function updateAction() {
   const button = root?.querySelector("#updateApply");
   if (button) button.disabled = true;
   let failure = null;
+  let countdownTimer = null;
   try {
     const payload = await post("/api/update/apply");
     const message = payload.detail || payload.output || "Terminé.";
@@ -3769,8 +3770,27 @@ async function updateAction() {
       toast(`Commande : ${payload.command}`, { type: "info", timeout: 12000 });
     }
     if (payload.ok) {
-      toast("Redémarrage du serveur en cours… la page va se recharger.", { type: "info", timeout: 8000 });
-      setTimeout(() => location.reload(), 4000);
+      // Fenêtre de décompte avant le rechargement
+      let remaining = 5;
+      const countdownToast = toast(
+        `Le serveur redémarre dans <strong>${remaining}</strong> seconde${remaining > 1 ? "s" : ""} — page va se recharger.`,
+        { type: "info", timeout: 6000, html: true }
+      );
+      countdownTimer = setInterval(() => {
+        remaining--;
+        if (countdownToast) {
+          countdownToast.innerHTML = `Le serveur redémarre dans <strong>${remaining}</strong> seconde${remaining > 1 ? "s" : ""} — page va se recharger.`;
+        }
+        if (remaining <= 0) {
+          clearInterval(countdownTimer);
+          countdownTimer = null;
+        }
+      }, 1000);
+      setTimeout(() => {
+        clearInterval(countdownTimer);
+        countdownTimer = null;
+        location.reload();
+      }, 5000);
     }
   } catch (err) {
     failure = err;
