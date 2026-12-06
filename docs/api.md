@@ -82,27 +82,74 @@ uniquement pour les semaines A/B déclarées « avec l'enfant ».
 | GET | `/api/wiser/schedule/{id}` | Planning d'un appareil. |
 | POST | `/api/wiser/import` | Importe dans eCasa. |
 
-## Connecteurs (Daikin, Bosch, Netatmo, Mitsubishi)
+## Page d'accueil (snapshot)
+
+`GET /api/state` renvoie un objet avec :
+
+| Clé | Type | Description |
+| --- | --- | --- |
+| `now`, `week`, `iso_week` | string | Horloge du serveur, semaine en cours et numéro ISO. |
+| `rooms` | array | Liste des pièces (id, nom, position, appareils associés). |
+| `devices` | array | Tous les appareils connus (id, nom, mode, consigne, ambiance, statut). |
+| `settings` | object | Réglages globaux (moteur, Pronote, alternance, etc.). |
+| `presence` | object | Présence / absence / vacances (`reason`, `until`). |
+| `weather` | object | Température extérieure, prévision. |
+| `wiser_status` | object | `enabled`, `connected`, `rooms_count`, `energy_devices` (actionneurs avec compteur). |
+| `status` | object | `mock`, `last_poll`, `last_error`, `last_action`, `running`. |
+| `storage` | object | `write_pending`, `write_total`, `write_size`, `write_rate`, `disk_usage`. |
+| `logs` | array | Derniers événements (type, message, ts). |
+| `model_links` | object | Pièces liées aux modèles (`{room_id: model_id, ...}`). |
+| `model_names` | object | Noms des modèles (`{model_id: "Nom", ...}`). |
+| `update` | object | `available`, `behind`, `current`, `remote`, `branch`, `error`. |
+| `cpu` | object | Charge CPU (60 points), température CPU (Pi), uptime. |
+| `disk` | object | Utilisation disque (total, used, free). |
+| `system` | object | Hostname, os, architecture, python. |
+
+## Historiques
+
+L'historique horaire est stocké dans `data/history/` :
+
+- fichier `history-YYYY-MM.jsonl` (par mois, ajout-only), une ligne par échantillon ;
+- une ligne : `{"ts": "2024-01-15T08:00", "d": 123, "ambient": 215, "setpoint": 200, "mode": "heat"}` ;
+- le facteur 10 est utilisé pour les températures (dixièmes de degré) ;
+- un fichier `energy.jsonl` par jour dans le même dossier contient le delta de consommation Wiser ;
+- le fichier `energy.json` dans `data/` est le cache MyElectricalData (format JSON).
+
+## Calendrier scolaire
+
+Les vacances sont stockées dans `data/school_calendar.json` :
+
+- format : `{"zone": "A", "vacations": ["2024-07-01", "2024-08-31"], "holidays": [...]}` ;
+- téléchargées quotidiennement depuis `data.education.gouv.fr` (dataset
+  `fr-en-calendrier-scolaire`) si la zone est activée ;
+- les jours fériés sont calculés localement (algorithme de Pâques) ;
+- le TTL du cache est de 30 jours ;
+- le bouton **Actualiser** force un re-téléchargement immédiat.
 
 | Méthode | Route | Rôle |
 | --- | --- | --- |
 | POST | `/api/connectors/test` | Teste un connecteur (`{"id": "daikin"}`) et renvoie ses appareils. |
 | GET | `/api/connectors/{id}/devices` | Liste les appareils du connecteur (mode, consigne, ambiance). |
 | POST | `/api/connectors/{id}/apply` | Applique un mode et une consigne (`{"device_id": …, "mode": "heat", "temp": 20.5}`). |
+| GET | `/api/connectors/{id}/snapshot` | Lecture des états (zone/amies pour Frisquet). |
+| POST | `/api/connectors/{id}/order` | Envoie une consigne (Frisquet : `{"device_id": "CH:1", "mode": "heat", "temp": 21.5}`). |
 | GET | `/api/discover` | Liste les appareils découverts sur le compte Atlantic. |
 | POST | `/api/discover` | Rafraîchit la découverte des appareils. |
 
 Le catalogue (libellés, champs, état) est exposé par `GET /api/meta` (clé
 `connectors`) et rendu en panneaux dépliables dans Réglages → Appareils.
 
-## Statistiques, météo, énergie
+## Statistiques
 
 | Méthode | Route | Rôle |
 | --- | --- | --- |
-| GET | `/api/stats?range=day\|week\|month&date=…&room_id=…` | Statistiques thermiques. |
+| GET | `/api/stats?range=day|week\|month&date=…&room_id=…` | Statistiques thermiques par pièce. |
+| GET | `/api/stats/temperature?date=YYYY-MM-DD` | Température moyenne extérieure pour une date. |
+| GET | `/api/stats/memory?range=day\|week\|all` | Historique utilisation mémoire eCasa (RAM + RSS). |
+| GET | `/api/stats/memory-realtime` | Courbe mémoire temps réel (60 dernières minutes). |
 | GET | `/api/weather` | Météo et température extérieure. |
 | GET | `/api/weather/search?q=…` | Recherche de ville. |
-| GET | `/api/energy?view=day\|week\|month\|year&month=…&refresh=1&as_of=1` | Consommation électrique (cache local `data/energy.json`, repli sur les données locales avec `warning` si MED indisponible). Sans `as_of`, la vue `year` additionne les années complètes (jusqu'à fin d'année pour les années passées). Paramètre optionnel `as_of=1` (« À date ») : chaque année s'arrête à la dernière consommation connue de l'année en cours (vues week/month/year ; la vue day est inchangée ; réponse : champs `as_of` et `as_of_limit`). |
+| GET | `/api/energy?view=day\|week\|month\|year&month=…&refresh=1&as_of=1` | Consommation électrique. MyElectricalData (Enedis) ou ConsoAPI (bokup), selon `energy_provider`. |
 | POST | `/api/energy/test` | Teste le jeton et le PDL. |
 
 ## Journal, sauvegarde, exploitation
@@ -142,6 +189,24 @@ Le snapshot `/api/state` expose aussi un objet `update`
 (`available`, `behind`, `current`, `remote`, `branch`, `checked_at`, `error`)
 alimenté par la vérification quotidienne : il permet d'afficher la pastille
 sans lancer git à chaque requête.
+
+## Historique quotidien
+
+Le fichier `data/history/history-YYYY-MM.jsonl` (par mois, ajout-only) contient
+une ligne par échantillon horaire (15 min) :
+
+```json
+{"ts": "2024-01-15T08:00", "d": 123, "ambient": 215, "setpoint": 200, "mode": "heat"}
+```
+
+- `ts` : horodatage ;
+- `d` : id de l'appareil ;
+- `ambient` : température ambiante (dixièmes de degré) ;
+- `setpoint` : consigne (dixièmes de degré) ;
+- `mode` : `heat`, `cool`, `off`, `auto`, `fan`, `dry` ;
+- un fichier `energy.jsonl` par jour dans le même dossier contient le delta
+  de consommation Wiser (champ `e` en kWh) ;
+- le fichier `data/energy.json` est le cache MyElectricalData (format JSON).
 
 ## Exemples
 

@@ -183,7 +183,7 @@ async function elementShot(name, selector, { width, height, mobile = false } = {
   save(name, data);
 }
 
-// Accueil, planning, statistiques : captures pleine fenêtre 1440 × 900.
+// Accueil, calendrier, statistiques : captures pleine fenêtre 1440 × 900.
 await goto("#/home");
 await viewportShot("home.png");
 
@@ -197,14 +197,9 @@ await evaluate(`(() => {
 await sleep(1200);
 await viewportShot("home-calendar.png");
 
-await goto("#/planning", { wait: 2500 });
-await viewportShot("planning.png");
-
+// Statistiques : KPI, courbes, et section Santé (CPU, disque).
 await goto("#/stats", { wait: 4000 });
 await viewportShot("stats.png");
-
-// Carte « Consommation électrique » seule.
-await elementShot("stats-consommation.png", "#energyContent .card", { width: 1440, height: 1400 });
 
 // Section Pronote complète (Réglages → Pronote).
 await goto("#/settings/pronote", { wait: 1500 });
@@ -219,6 +214,10 @@ for (let attempt = 0; attempt < 40; attempt += 1) {
   await sleep(250);
 }
 await elementShot("settings-pronote.png", "#sec-pronote", { width: 1240, height: 1600 });
+
+// Réglages → Appareils (Atlantic, Wiser, Daikin, Bosch, Netatmo, Mitsubishi, Frisquet).
+await goto("#/settings/devices", { wait: 2000 });
+await elementShot("settings-devices.png", "#sec-devices", { width: 1240, height: 1600 });
 
 // Vue mobile (PWA).
 await goto("#/home", { width: 480, height: 900, mobile: true, wait: 3000 });

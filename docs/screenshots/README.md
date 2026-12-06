@@ -6,19 +6,13 @@ consommation sont fictifs, aucune donnée personnelle n'apparaît.
 
 | Fichier | Contenu | Taille |
 | --- | --- | --- |
-| `home.png` | Accueil : ambiance des pièces, consigne moyenne, prochain changement | 1440 × 900 |
+| `home.png` | Accueil : ambiance des pièces, consigne moyenne, prochain changement, statut serveur | 1440 × 900 |
 | `home-calendar.png` | Accueil : feuille « Planning · Pièce », calendrier hebdomadaire (blocs fusionnés sans trous) | 1440 × 900 |
-| `planning.png` | Planning : agenda 24 h d'une pièce sur la semaine B | 1440 × 900 |
-| `stats.png` | Statistiques : KPI et courbes ambiance / consigne / extérieur | 1440 × 900 |
-| `stats-consommation.png` | Carte « Consommation électrique » : vues Jour / Semaine / Mois / Année et interrupteur « À date » | 1128 × 934 |
+| `stats.png` | Statistiques : KPI, courbes ambiance / consigne / extérieur, section Santé (CPU, disque) | 1440 × 900 |
+| `stats-consommation.png` | Carte « Consommation électrique » (MyElectricalData Enedis) : vues Jour / Semaine / Mois / Année | 1128 × 934 |
 | `settings-pronote.png` | Réglages → Pronote (section complète, dont l'interrupteur « Retour direct ») | 928 × 1492 |
+| `settings-devices.png` | Réglages → Appareils : panneaux Atlantic, Wiser, Daikin, Bosch, Netatmo, Mitsubishi, Frisquet (bêta) | 1240 × 1400 |
 | `mobile-home.png` | Vue mobile (PWA) | 480 × 900 |
-
-## Refaire les captures
-
-Automatisé : `node docs/screenshots/capture.mjs` (Edge/Chrome headless, port 9333).
-Le script suppose eCasa lancé en simulation (`python -m ecasa.main`) et écrit
-les sept captures dans ce dossier. Les tailles sont celles de l'élément capturé.
 
 > ⚠️ **Sécurité — ne jamais lancer `python -m ecasa.main` depuis un clone qui contient
 > un `config.json` réel** (identifiants Atlantic/Pronote, PDL, jeton MyElectricalData…).
@@ -26,6 +20,19 @@ les sept captures dans ce dossier. Les tailles sont celles de l'élément captur
 > et aucun identifiant. La simulation est **obligatoire** pour obtenir des captures
 > anonymes : une capture prise sur une instance réelle contient prénom, adresse,
 > météo et consommation.
+
+**Remarque sur la carte Wiser** : en simulation (sans Hub réel), le hub Wiser n'est
+pas connecté et la carte « Consommation chauffage (Wiser) » est masquée. La capture
+`stats-consommation.png` montre la carte Enedis quand `med_enabled` est activé et
+qu'un token valide est configuré. Pour obtenir une capture de la carte Wiser, il
+faudrait une configuration avec `wiser_enabled: true` et un `MockWiserClient` qui
+renvoie des actionneurs avec `current_summation_delivered` (travail non automatisé).
+
+## Refaire les captures
+
+Automatisé : `node docs/screenshots/capture.mjs` (Edge/Chrome headless, port 9333).
+Le script suppose eCasa lancé en simulation (`python -m ecasa.main`) et écrit
+les captures dans ce dossier. Les tailles sont celles de l'élément capturé.
 
 Manuellement (si le script ne convient pas) :
 

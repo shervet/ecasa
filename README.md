@@ -48,17 +48,19 @@ bonnes consignes.
 | --- | --- |
 | **Chauffage Atlantic** | Connexion au compte Cozytouch, consignes confort/réduit/hors-gel, modes, forçages temporaires. |
 | **Climatisation Atlantic** | Modes chaud/froid/déshumidification/ventilation, soufflerie et orientation du flux appliquées à chaque cycle. |
-| **Schneider Wiser** | Découverte du hub sur le réseau local, lecture des plannings, import dans eCasa. |
-| **Autres systèmes** | Daikin (local), Bosch (contrôleur Smart Home), Netatmo et Mitsubishi (MELCloud) : lecture des appareils et envoi de consignes depuis Réglages → Appareils. |
+| **Schneider Wiser** | Découverte du hub sur le réseau local, lecture des plannings, import dans eCasa, suivi de consommation électrique par actionneur. |
+| **Autres systèmes** | Daikin (local), Bosch (contrôleur Smart Home), Netatmo, Mitsubishi (MELCloud), Frisquet (cloud beta) : lecture des appareils et envoi de consignes depuis Réglages → Appareils. |
 | **Planning** | Agenda 24 h par pièce, créneaux tactiles, modèles de semaine (enregistrés sur le serveur), copie A↔B, surcharges. |
 | **Pronote** | Import des semaines A et B, mise à jour quotidienne à l'heure choisie (ou désactivée), gestion de la garde alternée, option « Retour direct » pour les journées sans cours l'après-midi. |
 | **Calendrier scolaire** | Vacances officielles par zone A/B/C et jours fériés, appliqués à l'import Pronote uniquement les semaines où l'enfant est présent. |
 | **Vacances & absence** | Absence programmée avec retour automatique : la maison passe hors gel pendant la fenêtre, sans modifier `presence_mode`. |
-| **Préchauffage** | Anticipation météo des montées de consigne, pièce par pièce, avec plafond d'avance paramétrable. |
+| **Courbe de chauffe & préchauffage** | Un seul interrupteur par pièce : anticipation météo des montées de consigne, avec affichage de la table d'apprentissage. |
 | **Météo** | Température extérieure Open-Meteo, sans clé d'API. |
-| **Statistiques** | Ambiance / consigne / extérieur, consommation électrique Enedis multi-années (vues jour, semaine, mois, année, option « À date »). |
+| **Statistiques** | Ambiance / consigne / extérieur, consommation électrique Wiser ou Enedis multi-années (vues jour, semaine, mois, année, option « À date »). |
 | **Journal** | Événements filtrables, recherche, export JSON. |
 | **Sauvegarde** | Export/import complet de l'état et des réglages (interface et scripts). |
+| **Santé** | Diagnostics serveur : alimentation, throttling Pi, mémoire, disque, services externes (Tailscale, MyElectricalData). |
+| **Mises à jour** | Vérification quotidienne automatique, pastille et application depuis l'interface. |
 | **Accès distant** | Tailscale intégré (HTTPS, MagicDNS) et application Android (APK signé, accès direct avec VPN Tailscale). |
 
 ## eCasa, Home Assistant et Jeedom
@@ -118,6 +120,7 @@ finir en contribution.
 
 ## Feuille de route
 
+- **Page Santé** : diagnostics serveur (alimentation Pi, throttling CPU, mémoire, disque, services externes comme Tailscale et MyElectricalData) — disponible depuis le dot d'état ou `#/health`.
 - **Application Android** : APK signé (coque WebView + VPN Tailscale intégré) —
   distribution des mises à jour, notification quand le planning Pronote a changé et
   forçage du chauffage depuis une notification.
@@ -182,25 +185,30 @@ Guide détaillé : [docs/installation.md](docs/installation.md).
 
 ## Captures d'écran
 
-| Accueil | Planning | Statistiques |
+| Accueil | Calendrier | Statistiques |
 | --- | --- | --- |
-| ![Accueil](docs/screenshots/home.png) | ![Planning](docs/screenshots/planning.png) | ![Statistiques](docs/screenshots/stats.png) |
+| ![Accueil](docs/screenshots/home.png) | ![Calendrier](docs/screenshots/home-calendar.png) | ![Statistiques](docs/screenshots/stats.png) |
 
 **Calendrier de la semaine** — ouvert depuis l'accueil (feuille « Planning · Pièce »),
 les blocs fusionnés remplissent toute leur zone :
 
-![Calendrier d'accueil](docs/screenshots/home-calendar.png)
+**Consommation électrique** — la section Enedis dans Statistiques affiche les vues
+Jour, Semaine, Mois et Année, avec l'interrupteur « À date » pour la comparaison
+multi-annuelle. Les données sont mises en cache localement (`data/energy.json`) et,
+en cas d'indisponibilité MyElectricalData, les dernières mesures connues restent
+affichées avec un avertissement.
 
-**Consommation électrique** — vues Jour, Semaine, Mois et Année, avec l'interrupteur
-« À date » : comparaison des mêmes périodes d'une année sur l'autre, via
-MyElectricalData (Enedis). Les données sont mises en cache localement (`data/energy.json`) et, en cas d'indisponibilité MyElectricalData/Enedis, les dernières mesures connues restent affichées avec un avertissement.
+> ⚠️ **Pas de capture Wiser en simulation** : en simulation (sans Hub réel), le hub Wiser
+> n'est pas connecté et la carte « Consommation chauffage (Wiser) » est masquée.
+> Pour l'obtenir, il faudrait configurer `wiser_enabled: true` avec un `MockWiserClient`
+> qui fournit des actionneurs avec `current_summation_delivered`.
 
-![Consommation électrique](docs/screenshots/stats-consommation.png)
+**Réglages → Appareils** — les connecteurs Atlantic, Wiser, Daikin, Bosch, Netatmo,
+Mitsubishi et Frisquet (bêta, inactif par défaut) :
 
-**Réglages → Pronote** — compte, statut scolaire, retour direct, pièces liées, jour
-d'alternance et mise à jour automatique :
+![Réglages Appareils](docs/screenshots/settings-devices.png)
 
-![Réglages Pronote](docs/screenshots/settings-pronote.png)
+> La section Appareils comprend les panneaux des connecteurs : Atlantic/Cozytouch, Wiser, Daikin, Bosch, Netatmo, Mitsubishi et Frisquet (bêta, inactif par défaut). Chaque panneau est repliable et exposable un clin d'œil bêta pour Frisquet.
 
 Et l'application installée sur téléphone (PWA, installable depuis le navigateur) :
 

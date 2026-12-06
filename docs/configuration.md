@@ -89,11 +89,21 @@ configurations.
 | `med_start` | vide | Début d'historique (`AAAA-MM-JJ`), vide = 3 ans. |
 | `energy_file` | `data/energy.json` | Cache local des mesures journalières. |
 
+### Consommation électrique (ConsoAPI)
+
+| Clé | Défaut | Rôle |
+| --- | --- | --- |
+| `consoapi_enabled` | `false` | Active la récupération ConsoAPI (bokup). |
+| `consoapi_url` | `https://conso.boris.sh/api` | Instance ConsoAPI. |
+| `consoapi_token` | vide | Jeton personnel (validité un an). |
+| `consoapi_pdl` | vide | Numéro de PDL (14 chiffres). |
+| `consoapi_start` | vide | Début d'historique (`AAAA-MM-JJ`), vide = 3 ans. |
+
 ### Connecteurs d'autres systèmes
 
 | Clé | Défaut | Rôle |
 | --- | --- | --- |
-| `connectors` | `{}` | Réglages Daikin, Bosch, Netatmo et Mitsubishi (`{"daikin": {"host": "192.168.1.50"}, …}`). Champs détaillés dans [equipements.md](equipements.md). |
+| `connectors` | `{}` | Réglages Daikin, Bosch, Netatmo, Mitsubishi et Frisquet (`{"daikin": {"host": "192.168.1.50"}, …}`). Champs détaillés dans [equipements.md](equipements.md). |
 
 ### Tailscale
 | Clé | Défaut | Rôle |
@@ -130,20 +140,21 @@ configurations.
 | **Apparence** | Thème clair / sombre / auto. |
 | **Moteur** | Activation, intervalle de rafraîchissement, état. |
 | **Semaines A/B** | Mode d'alternance (parité ISO ou aucune), inversion A/B. |
-| **Pièces** | Création, appareils associés, position. |
-| **Appareils** | Atlantic et Wiser, capacités, défauts climatisation. |
+| **Calendrier scolaire** | Vacances par zone, jours fériés, alternance, mode vacances. |
 | **Pronote** | Compte, statut scolaire, retour direct, pièces liées, semaines, jour d'alternance, mise à jour automatique. |
-| **Serveur** | Compte, réseau, port, administration distante. |
+| **Pièces** | Création, appareils associés, position, synchronisation. |
+| **Appareils** | Atlantic, Wiser, Daikin, Bosch, Netatmo, Mitsubishi, Frisquet. |
+| **Électricité** | MyElectricalData et ConsoAPI, tests, historique. |
+| **Météo** | Ville, coordonnées Open-Meteo, affichage. |
+| **Serveur** | Compte, réseau, port, administration distante, mises à jour. |
 | **Tailscale** | Diagnostic, connexion, publication HTTPS. |
 | **Stockage** | Export/import, état des écritures. |
-| **Électricité** | MyElectricalData, test, historique. |
 | **Soutenir** | Liens projet et don. |
 
 ## Secrets
 
 Les secrets ne sont **jamais** renvoyés au navigateur. `GET /api/config` expose
-uniquement des booléens de présence : `password_set`, `wiser_secret_set`,
-`pronote_password_set`, `tailscale_authkey_set`, `med_token_set`.
+uniquement des booléens de présence : `*_set`, `consoapi_token_set`, `tailscale_authkey_set`.
 
 Pour effacer un secret, utiliser la case dédiée dans l'interface (ou
 `*_clear: true` dans le corps de `PUT /api/config`).

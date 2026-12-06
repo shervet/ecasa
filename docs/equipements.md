@@ -1,9 +1,11 @@
 # Équipements
 
-eCasa pilote deux familles d'appareils, regroupés en **pièces** :
+eCasa pilote le chauffage et la climatisation, regroupés en **pièces** :
 
 - **Atlantic / Cozytouch** : chauffage et climatisation via le cloud Atlantic.
-- **Schneider Wiser** : thermostats via la passerelle locale.
+- **Schneider Wiser** : thermostats et actionneurs via la passerelle locale.
+- **Connecteurs tiers** : Daikin, Bosch, Netatmo, Mitsubishi et Frisquet, chacun
+  avec son panneau dédié dans **Réglages → Appareils**.
 
 Une pièce associe un thermostat et un actionneur ; le planning s'applique à la pièce
 entière. Plusieurs appareils peuvent être associés à la même pièce.
@@ -12,8 +14,8 @@ entière. Plusieurs appareils peuvent être associés à la même pièce.
 
 ### Connexion
 
-Renseigner dans **Réglages → Serveur** (ou `config.json`) l'email et le mot de passe
-du compte Cozytouch, puis **Tester la connexion**.
+Renseigner dans **Réglages → Appareils → Cozytouch / Atlantic** (ou `config.json`)
+l'e-mail et le mot de passe du compte Cozytouch, puis **Tester la connexion**.
 
 Sans identifiants, eCasa démarre en **simulation** : appareils fictifs, interface
 complète, aucune écriture réelle. Pratique pour découvrir l'outil ou développer.
@@ -36,8 +38,8 @@ respecte les capacités réelles de l'appareil : une consigne hors plage est bor
 
 ### Climatisation : soufflerie et orientation
 
-Dans **Réglages → Appareils → Clim**, deux défauts sont appliqués à chaque cycle sur
-les appareils qui exposent ces capacités :
+Dans **Réglages → Appareils → Cozytouch / Atlantic → Réglages climatisation**, deux
+défauts sont appliqués à chaque cycle sur les appareils qui exposent ces capacités :
 
 - **Soufflerie** (`atlantic_fan_default`) : vide (inchangé), `low`, `med`, `high`, `auto`.
 - **Orientation du flux** (`atlantic_airflow_default`) : vide, `swing` (balayage) ou
@@ -61,55 +63,100 @@ l'état demandé et journalise un **avertissement** (niveau `avertissement`, pas
 erreur) : l'ordre est généralement appliqué avec du retard.
 
 ## Schneider Wiser
+
 ### Découverte
 
-1. **Réglages → Appareils → Wiser** : activer la passerelle.
-2. Renseigner l'adresse du hub (ou cliquer sur **Chercher sur le réseau**).
+1. **Réglages → Appareils → Schneider Wiser** : activer la passerelle.
+2. Renseigner l'adresse du hub (ou cliquer sur **Chercher le Hub**).
 3. Saisir la clé locale du hub, puis **Tester**.
 
-### Import des plannings
+### Appareils et plannings
 
-eCasa lit les plannings Wiser (par pièce et par jour) et peut les importer dans son
-propre planning. L'import convertit les points de consigne Wiser en créneaux eCasa et
-**remplace le planning de l'appareil pour les semaines choisies** (A, B ou les deux).
+eCasa lit les pièces, thermostats et actionneurs du hub. Les plannings Wiser (par pièce
+et par jour) peuvent être importés dans son propre planning : l'import convertit les
+points de consigne Wiser en créneaux eCasa et **remplace le planning de l'appareil pour
+les semaines choisies** (A, B ou les deux).
 
-## Autres systèmes (Daikin, Bosch, Netatmo, Mitsubishi)
+### Consommation électrique
 
-Chaque système a son panneau dépliable dans **Réglages → Appareils** : on saisit
-les accès, on enregistre, puis **Synchroniser** liste les appareils détectés avec
-leur mode, leur consigne et l'ambiance. Une ligne = un appareil : choisir le mode,
-la consigne, puis **Appliquer** (commande envoyée immédiatement).
+Les actionneurs Wiser qui exposent un compteur (`CurrentSummationDelivered`) sont suivis
+automatiquement :
 
-| Système | Type | État |
-| --- | --- | --- |
-| **Daikin** | Local (boîtier Wi-Fi, API HTTP) | **Opérationnel** : lecture (mode, consigne, ambiances) et écriture (`/aircon/set_control_info`). |
-| **Netatmo** | Cloud (OAuth2, compte développeur) | **Opérationnel** : lecture des pièces et écriture des consignes manuelles. |
-| **Mitsubishi** | Cloud (MELCloud) | **Opérationnel** : lecture (ListDevices) et écriture (SetAta). |
-| **Bosch** | Local (contrôleur Smart Home, API HTTPS) | **Opérationnel** : appairage automatique au premier accès (`POST /smarthome/clients`), lecture des thermostats et écriture des consignes (`RoomClimateControl`). Au premier test, maintenir le bouton du contrôleur enfoncé ; le certificat client est généré et conservé dans `data/bosch/`. |
+- chaque delta positif du compteur est enregistré dans `data/history/energy.jsonl` ;
+- l'onglet **Stats** affiche la carte **« Consommation chauffage (Wiser) »** avec les
+  vues Jour, Semaine, Mois et Année ;
+- un actionneur sans compteur (ou qui renvoie une valeur vide) est ignoré : il ne
+  produit ni ligne ni faux pic ;
+- la carte n'apparaît **que si un Hub Wiser est configuré et qu'au moins un actionneur
+  renvoie une consommation**. Sans cela, elle est totalement absente de la page.
 
-Boutons disponibles par panneau :
+Contrairement à la consommation Enedis (compteur Linky), cette mesure est celle des
+radiateurs pilotés par Wiser : elle ne couvre pas la maison entière.
 
-- **Tester** : lit réellement les appareils et affiche le diagnostic ;
-- **Synchroniser** : liste les appareils et permet d'envoyer une consigne ;
-- **Enregistrer** : sauvegarde les accès (les secrets ne sont jamais renvoyés).
+## Autres systèmes (connecteurs)
 
-Côté API : `GET /api/connectors/{id}/devices` et `POST /api/connectors/{id}/apply`
-(`{"device_id": …, "mode": "heat", "temp": 20.5}`). Les réglages vivent dans
-`config.json` sous `connectors` ; `GET /api/config` les expose sans secrets
-(booléens `*_set`).
+Chaque système a son panneau dépliable dans **Réglages → Appareils** : on saisit les
+accès, on active l'interrupteur du panneau, on enregistre, puis **Synchroniser** liste
+les appareils détectés avec leur mode, leur consigne et l'ambiance. Une ligne = un
+appareil : choisir le mode, la consigne, puis **Appliquer** (commande envoyée
+immédiatement).
 
-> L'intégration au planning automatique (semaines A/B, Pronote) reste à brancher :
-> aujourd'hui un connecteur se pilote depuis son panneau ou par l'API.
+| Système | Type | État | Champs |
+| --- | --- | --- | --- |
+| **Daikin** | Local (boîtier Wi-Fi, API HTTP) | **Opérationnel** : lecture (mode, consigne, ambiances) et écriture (`/aircon/set_control_info`). | Adresse du boîtier, clé d'accès (facultative). |
+| **Bosch** | Local (contrôleur Smart Home, API HTTPS) | **Opérationnel** : appairage automatique au premier accès (`POST /smarthome/clients`), lecture des thermostats et écriture des consignes (`RoomClimateControl`). Au premier test, maintenir le bouton du contrôleur enfoncé ; le certificat client est généré et conservé dans `data/bosch/`. | Adresse, port (8444), mot de passe du contrôleur, certificat et clé client facultatifs. |
+| **Netatmo** | Cloud (OAuth2, compte développeur) | **Opérationnel** : lecture des pièces et écriture des consignes manuelles. | Client ID, client secret, refresh token. |
+| **Mitsubishi** | Cloud (MELCloud) | **Opérationnel** : lecture (ListDevices) et écriture (SetAta). | Identifiant et mot de passe MELCloud. |
+| **Frisquet** | Cloud (API mobile Frisquet Connect) | **Bêta** : lecture des zones et envoi des consignes. API non officielle, à valider sur un compte réel. | Identifiant et mot de passe Frisquet Connect, numéro de site (0 = premier site du compte). |
+
+### Activation des connecteurs
+
+Tous les connecteurs tiers sont **inactifs par défaut** (`enabled = "0"`). Un système
+fraîchement ajouté n'interroge son cloud qu'après activation explicite de l'interrupteur
+du panneau, puis enregistrement. Le panneau reste replié et grisé tant qu'il est inactif.
+L'activation est aussi nécessaire pour que **Tester** et **Synchroniser** fassent un
+appel réseau.
+
+### Frisquet : zones et consignes
+
+Le connecteur Frisquet expose chaque **zone** de la chaudière comme un appareil :
+
+- identifiant `"{identifiant_chaudiere}:{numero_zone}"` ;
+- ambiance lue dans `TAMB` (dixièmes de °C) ;
+- consigne lue selon le sélecteur : `CONS_CONF` (confort), `CONS_RED` (réduit) ou
+  `CONS_HG` (hors gel) ;
+- modes exposés : `auto`, `heat`, `off` ;
+- écriture via `POST /api/v1/ordres/{identifiant}` (`SELECTEUR_Z*` et `CONS_CONF_Z*`),
+  consigne bornée entre 5 et 25 °C.
+
+Le numéro de site permet de choisir la chaudière quand le compte en contient plusieurs ;
+laisser vide ou `0` sélectionne le premier site.
+
+### Limites communes
+
+- Les connecteurs se pilotent depuis leur panneau ou par l'API
+  (`GET /api/connectors/{id}/devices`, `POST /api/connectors/{id}/apply`) ; ils ne sont
+  pas encore branchés au planning automatique A/B ni à Pronote.
+- Chaque appareil peut être **désactivé individuellement** (interrupteur de sa ligne) :
+  eCasa continue de le lire mais ne lui envoie plus de consigne.
+- Les secrets ne sont jamais renvoyés au navigateur : l'interface n'affiche qu'un
+  indicateur « valeur enregistrée ».
+- Frisquet est le seul connecteur marqué **bêta** : son API est celle de l'application
+  mobile, non documentée par le fabricant.
 
 ## Planning
 
 Le planning est un agenda 24 h par pièce, sur deux semaines (**A** et **B**) :
 
 - créer, déplacer, supprimer un créneau ;
-- consulter le **calendrier hebdomadaire** d'une pièce depuis l'accueil (feuille « Planning · Pièce ») ;
+- consulter le **calendrier hebdomadaire** d'une pièce depuis l'accueil (feuille
+  « Planning · Pièce ») ;
 - dupliquer un jour ou une semaine ;
 - copier la semaine A vers B (et inversement) ;
-- enregistrer des **modèles** de semaine réutilisables (persistés côté serveur dans `data/state.json`, bouton « Enregistrer » sur la page Modèles pour sauvegarder l'ensemble des modifications) ;
+- enregistrer des **modèles** de semaine réutilisables (page **Modèles**, persistés
+  côté serveur dans `data/state.json`) ;
+- lier un modèle à une ou plusieurs pièces : la pièce suit alors les modifications du
+  modèle ;
 - appliquer des **surcharges** ponctuelles sans modifier le planning de base.
 
 Un créneau définit une heure de début, un mode et une consigne. Le créneau s'applique
