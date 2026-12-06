@@ -126,6 +126,68 @@ class EnergyTrackingTests(unittest.TestCase):
         engine.poll()  # conversion impossible : absorbée, pas de crash
         self.assertIn("Wiser énergie", engine.last_error or "")
 
+    def test_actuator_without_counter_is_ignored(self):
+        """Un actionneur sans CurrentSummationDelivered ne produit rien."""
+        with tempfile.TemporaryDirectory() as tmp:
+            store = MemoryStore(None, history_dir=tmp)
+            wiser = FakeWiserClient(
+                [
+                    {"id": 1, "current_summation_delivered": None},
+                    {"id": 2, "current_summation_delivered": 4000},
+                ]
+            )
+            engine = Engine(store, EmptyCloudClient(), wiser_client=wiser)
+
+            engine.poll()
+            self.assertIsNone(engine.last_error)
+            self.assertEqual(engine.wiser_energy_devices, {2})
+            self.assertNotIn(1, engine.wiser_energy_prev)
+
+            energy_file = Path(store.history_dir) / "energy.jsonl"
+            self.assertFalse(energy_file.exists())
+
+    def test_late_counter_does_not_create_fake_consumption(self):
+        """Le compteur absent puis présent ne doit pas être compté d'un coup."""
+        with tempfile.TemporaryDirectory() as tmp:
+            store = MemoryStore(None, history_dir=tmp)
+            wiser = FakeWiserClient(
+                [{"id": 3, "current_summation_delivered": None}]
+            )
+            engine = Engine(store, EmptyCloudClient(), wiser_client=wiser)
+
+            engine.poll()
+            self.assertEqual(engine.wiser_energy_devices, set())
+
+            wiser.actuators = [{"id": 3, "current_summation_delivered": 9000}]
+            engine.poll()
+            self.assertIsNone(engine.last_error)
+
+            energy_file = Path(store.history_dir) / "energy.jsonl"
+            self.assertFalse(energy_file.exists())
+            self.assertEqual(engine.wiser_energy_devices, {3})
+            self.assertEqual(engine.wiser_energy_prev[3], 9.0)
+
+    def test_snapshot_exposes_energy_devices(self):
+        store = MemoryStore(None)
+        wiser = FakeWiserClient(
+            [
+                {"id": 4, "current_summation_delivered": 1500},
+                {"id": 8, "current_summation_delivered": None},
+            ]
+        )
+        engine = Engine(store, EmptyCloudClient(), wiser_client=wiser)
+        engine.poll()
+
+        status = engine.snapshot()["wiser_status"]
+        self.assertTrue(status["enabled"])
+        self.assertEqual(status["energy_devices"], [4])
+
+    def test_snapshot_without_wiser_has_empty_energy_devices(self):
+        engine = Engine(MemoryStore(None), EmptyCloudClient())
+        status = engine.snapshot()["wiser_status"]
+        self.assertFalse(status["enabled"])
+        self.assertEqual(status["energy_devices"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

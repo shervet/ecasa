@@ -283,6 +283,10 @@ class Engine:
         # valeur précédente (Wh converti en kWh) pour calculer le delta.
         self.wiser_energy: dict[int, float] = {}
         self.wiser_energy_prev: dict[int, float] = {}
+        # Actionneurs qui renvoient réellement un compteur électrique
+        # (CurrentSummationDelivered). Sert à masquer la carte de consommation
+        # des statistiques quand aucun appareil ne fournit cette mesure.
+        self.wiser_energy_devices: set[int] = set()
         self.last_poll: datetime | None = None
         self.last_error: str | None = None
         self.last_action: str | None = None
@@ -506,11 +510,23 @@ class Engine:
                     except OSError:
                         hist_file = None
                 now = datetime.now()
+                supported: set[int] = set()
                 for a in actuators:
                     aid = a.get("id")
                     if aid is None:
                         continue
-                    energy_kwh = (a.get("current_summation_delivered") or 0) / 1000.0
+                    raw_energy = a.get("current_summation_delivered")
+                    if raw_energy is None:
+                        # L'actionneur ne renvoie pas de compteur électrique
+                        # (ex. fil pilote sans mesure) : on l'exclut du suivi
+                        # et on oublie une éventuelle référence obsolète, sinon
+                        # l'apparition tardive du compteur produirait un faux
+                        # pic de consommation.
+                        self.wiser_energy.pop(aid, None)
+                        self.wiser_energy_prev.pop(aid, None)
+                        continue
+                    supported.add(int(aid))
+                    energy_kwh = (raw_energy or 0) / 1000.0
                     prev = self.wiser_energy_prev.get(aid, energy_kwh)
                     delta_kwh = energy_kwh - prev
                     if delta_kwh > 0 and hist_file is not None:
@@ -529,6 +545,7 @@ class Engine:
                     # Mémoriser la valeur courante pour le prochain poll.
                     self.wiser_energy[aid] = energy_kwh
                     self.wiser_energy_prev[aid] = energy_kwh
+                self.wiser_energy_devices = supported
             except WiserError as err:
                 errors.append(f"Wiser énergie : {err}")
             except Exception as err:  # noqa: BLE001 - ne jamais bloquer le pilotage
@@ -1714,6 +1731,10 @@ class Engine:
                 "enabled": bool(self.wiser_client),
                 "connected": bool(self.wiser_rooms),
                 "rooms_count": len(self.wiser_rooms),
+                # Actionneurs qui exposent un compteur électrique : la carte
+                # "Consommation chauffage (Wiser)" des statistiques n'est
+                # affichée que si cette liste n'est pas vide.
+                "energy_devices": sorted(self.wiser_energy_devices),
             },
             "status": {
                 "mock": self.mock,

@@ -207,6 +207,17 @@ export default {
       roomId = rooms[0]?.id ?? null;
     }
 
+    // La carte « Consommation chauffage (Wiser) » n'a de sens que si un Hub
+    // Wiser est configuré et qu'au moins un actionneur renvoie un compteur
+    // électrique (CurrentSummationDelivered). Sans cela, rien à afficher.
+    const wiserStatus = store.state?.wiser_status;
+    const wiserEnergyDevices = Array.isArray(wiserStatus?.energy_devices)
+      ? wiserStatus.energy_devices
+      : null;
+    const showWiserEnergy =
+      wiserStatus?.enabled === true &&
+      (wiserEnergyDevices === null || wiserEnergyDevices.length > 0);
+
     view.innerHTML = `
       <div class="page">
         <div class="page-head">
@@ -225,7 +236,7 @@ export default {
         <div id="statsContent">
           <div class="boot" style="min-height:240px"><span class="spinner"></span><p>Chargement des mesures…</p></div>
         </div>
-        <div id="energyContent" class="mt-2"></div>
+        ${showWiserEnergy ? `<div id="energyContent" class="mt-2"></div>` : ""}
         <div id="medEnergyContent" class="mt-2"></div>
       </div>
     `;
@@ -241,8 +252,9 @@ export default {
     await load();
     // Les deux cartes de consommation chargent en arrière-plan : un appel
     // Enedis lent ne retarde pas l'affichage des courbes de température.
-    // #energyContent = actionneurs Wiser ; #medEnergyContent = compteur Enedis.
-    loadWiserEnergy();
+    // #energyContent = actionneurs Wiser (seulement si un compteur existe) ;
+    // #medEnergyContent = compteur Enedis.
+    if (showWiserEnergy) loadWiserEnergy();
     loadEnergy();
   },
 

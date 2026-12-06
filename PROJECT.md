@@ -60,6 +60,11 @@ import, energy stats, logs and backup. Runs on a Raspberry Pi next to the house.
   /api/rooms/{id}`. Legacy rooms with only one flag set display the toggle as on; the next
   change aligns both. Backend API still accepts the two flags separately (engine/tests rely on
   `preheat` alone).
+- 2026-12-06: Stats "Consommation chauffage (Wiser)" is now rendered only when the state exposes
+  `wiser_status.enabled` **and** a non-empty `wiser_status.energy_devices` (actuators returning
+  `CurrentSummationDelivered`). `Engine.poll()` ignores actuators without that counter (and
+  forgets a stale previous reading), so a counter appearing late cannot log a fake multi-kWh
+  spike. No Wiser configured → the card is absent entirely.
 
 ## Known issues
 - Frisquet connector is **beta**: the cloud API is unofficial and was not validated against a
