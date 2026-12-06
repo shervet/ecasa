@@ -518,9 +518,15 @@ function attachChartTooltip() {
   document.body.appendChild(tooltip);
 
   const buckets = data.buckets;
-  const count = buckets.length;
-  const W = 760, M_LEFT = 42, M_RIGHT = 14;
-  const innerW = W - M_LEFT - M_RIGHT;
+  // Géométrie réelle du graphique : marges et largeur utile sont annoncées par
+  // lineChart() sur le SVG. Les recoder en dur ici décalait la bulle dès que
+  // l'axe droit (météo extérieure) élargit la marge de 14 à 42 px.
+  const chartWidth = Number(svg.dataset.chartWidth) || 760;
+  const M_LEFT = svg.dataset.chartLeft !== undefined ? Number(svg.dataset.chartLeft) : 42;
+  const innerW = svg.dataset.chartInnerw !== undefined
+    ? Number(svg.dataset.chartInnerw)
+    : chartWidth - M_LEFT - 14;
+  const count = Math.max(1, Number(svg.dataset.chartCount) || buckets.length);
   let pinned = false;
 
   function nearestIndex(clientX) {
@@ -538,7 +544,7 @@ function attachChartTooltip() {
     } else {
       // Repli (CTM indisponible) : ancien calcul par ratio CSS.
       const rect = svg.getBoundingClientRect();
-      svgX = ((clientX - rect.left) / rect.width) * W;
+      svgX = ((clientX - rect.left) / rect.width) * chartWidth;
     }
     const idx = Math.round(((svgX - M_LEFT) / innerW) * (count - 1));
     return Math.max(0, Math.min(count - 1, idx));
