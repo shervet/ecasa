@@ -66,6 +66,46 @@ const PERIOD_COUNTS = [5, 7, 12];
 let temperatureTooltipAbort = null;
 const hiddenTempSeries = new Set();
 const hiddenEnergySeries = new Set();
+// Nouvelle consommation énergie Wiser
+let energyPeriod = "day";               // période courante : day|week|month|year
+let energyData = null;                   // réponse de l'API /api/energy/history
+let energyChartCanvas = null;            // référence DOM du canvas de la conso
+
+// ---- Affichage de la consommation électrique dans l'onglet Statistiques ----
+async function loadEnergyHistory() {
+  try {
+    const payload = await get(`/api/energy/history?period=${energyPeriod}`);
+    // payload = { daily: [{date,total_kwh}, ...], weekly: [...], monthly: [...], yearly: [...] }
+    const periodData = payload[energyPeriod] || [];
+    // Calculer la consommation totale sur la période
+    let total = 0;
+    periodData.forEach(item => {
+      total += Number(item.total_kwh || item.e || 0) || 0;
+    });
+    // Insérer le graphique dans la section énergie du tableau de bord
+    const energySection = root?.querySelector("#energyContent");
+    if (!energySection) return;
+    const series = [{
+      key: "Conso",
+      label: "Consommation totale",
+      color: "#4e79a7",
+      values: [total]
+    }];
+    energySection.innerHTML = `
+      <div class="card card-pad">
+        <h4 class="card-title">Consommation ${energyPeriod.charAt(0).toUpperCase() + energyPeriod.slice(1)}</h4>
+        ${barChart({
+          labels: [energyPeriod.charAt(0).toUpperCase() + energyPeriod.slice(1)],
+          series: series,
+          unit: "kWh",
+          ariaLabel: `Consommation ${energyPeriod} – totale`
+        })}
+      </div>`;
+    energyChartCanvas = energySection.firstElementChild?.querySelector("svg");
+  } catch (err) {
+    console.error("Erreur chargement consommation", err);
+  }
+}
 
 export default {
   title: "Statistiques",
@@ -203,6 +243,7 @@ async function load() {
     toastError(err);
   } finally {
     loading = false;
+    await loadEnergyHistory();
   }
 }
 

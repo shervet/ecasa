@@ -10,20 +10,18 @@ import planning from "./pages/planning.js";
 import models from "./pages/models.js";
 import stats from "./pages/stats.js";
 import settings from "./pages/settings.js";
-import energy from "./pages/energy.js";
 import logs from "./pages/logs.js";
 import health from "./pages/health.js";
 
 // Le journal n'est plus dans le menu principal : il s'ouvre depuis
 // Réglages → Journal (route #/logs conservée).
-const PAGES = { home, planning, models, stats, settings, energy, logs, health };
+const PAGES = { home, planning, models, stats, logs, health };
 
 const NAV = [
   { id: "home", label: "Accueil", icon: "home" },
   { id: "planning", label: "Planning", icon: "calendar" },
   { id: "models", label: "Modèles", icon: "sliders" },
   { id: "stats", label: "Stats", icon: "chart" },
-  { id: "energy", label: "Énergie", icon: "zap" },
   { id: "settings", label: "Réglages", icon: "settings" },
 ];
 
