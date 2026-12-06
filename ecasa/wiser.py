@@ -358,6 +358,36 @@ class WiserClient:
         """Lit l'état complet du système Wiser."""
         return self._request("GET", "/data/domain/")
 
+    def get_actuators(self) -> list[dict]:
+        """Retourne la liste des actionneurs de chauffage (HeatingActuator).
+
+        Chaque entrée contient :
+        - id: identifiant de l'actionneur
+        - output_type: type de sortie (ex. "FilPilote")
+        - measured_temperature: température ambiante lue par l'actionneur (dixièmes de °C)
+        - occupied_heating_set_point: consigne actuelle (dizaines de °C * 10)
+        - current_summation_delivered: énergie cumulée délivrée (Wh)
+        - instantaneous_demand: demande de puissance instantanée (W)
+        """
+        data = self._request("GET", "/data/domain/HeatingActuator")
+        if not isinstance(data, list):
+            return []
+        result: list[dict] = []
+        for a in data:
+            if not isinstance(a, dict):
+                continue
+            result.append(
+                {
+                    "id": _as_int(a.get("id")),
+                    "output_type": a.get("OutputType"),
+                    "measured_temperature": _as_int(a.get("MeasuredTemperature")),
+                    "occupied_heating_set_point": _as_int(a.get("OccupiedHeatingSetPoint")),
+                    "current_summation_delivered": _as_int(a.get("CurrentSummationDelivered")),
+                    "instantaneous_demand": _as_int(a.get("InstantaneousDemand")),
+                }
+            )
+        return result
+
     def get_rooms(self) -> list[dict]:
         """Renvoie la liste normalisée des pièces Wiser."""
         domain = self.get_domain()

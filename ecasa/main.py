@@ -4223,6 +4223,69 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
 
+        if method == "GET" and path == "/api/energy/history":
+            query = parse_qs(urlparse(self.path).query)
+            period = (query.get("period") or ["day"])[0].lower()
+            if period not in ("day", "week", "month", "year"):
+                self._json(400, {"error": "Période invalide (day/week/month/year)"})
+                return
+            hist_dir = Path(ROOT) / "data" / "history"
+            energy_file = hist_dir / "energy.jsonl"
+            if not energy_file.is_file():
+                self._json(200, {"daily": [], "weekly": [], "monthly": [], "yearly": []})
+                return
+            # Lecture du fichier et agrégation
+            from collections import defaultdict
+            import json as _json
+            daily: dict[str, float] = defaultdict(float)
+            weekly: dict[str, float] = defaultdict(float)
+            monthly: dict[str, float] = defaultdict(float)
+            yearly: dict[str, float] = defaultdict(float)
+            try:
+                with open(energy_file, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            rec = _json.loads(line)
+                        except _json.JSONDecodeError:
+                            continue
+                        dev = rec.get("d")
+                        ts = rec.get("t")
+                        if dev is None or ts is None:
+                            continue
+                        try:
+                            # parser le timestamp ISO simple YYYY-MM-DDTHH:MM
+                            date_part, time_part = ts.split("T", 1)
+                            hour_min = time_part[:5]  # HH:MM
+                            # on associe à la journée courante
+                            d_key = date_part
+                            m_key = f"{date_part[:4]}-{date_part[5:7]}"  # AAAA-MM
+                            y_key = date_part[:4]  # AAAA
+                            # on peut aussi grouper en semaine ISO plus tard
+                            # ici on stocke brute par date
+                            val = float(rec.get("e", 0))
+                            daily[d_key] += val
+                            monthly[m_key] += val
+                            yearly[y_key] += val
+                        except Exception:
+                            continue
+            except OSError:
+                pass
+            # Construire réponse avec listes triées
+            daily_list = sorted(daily.items(), key=lambda x: x[0])
+            weekly_list = []  # could compute ISO weeks later
+            monthly_list = sorted(monthly.items(), key=lambda x: x[0])
+            yearly_list = sorted(yearly.items(), key=lambda x: x[0])
+            self._json(200, {
+                "daily": [{"date": k, "total_kwh": v} for k, v in daily_list],
+                "weekly": weekly_list,
+                "monthly": [{"month": k, "total_kwh": v} for k, v in monthly_list],
+                "yearly": [{"year": k, "total_kwh": v} for k, v in yearly_list],
+            })
+            return
+
         # ------------------------------------------------------------- pièces
 
         if method == "GET" and path == "/api/rooms":

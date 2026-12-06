@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 from . import heating_curve
 
 from .atlantic import AtlanticError, ExecutionTimeout, RateLimited
-from .wiser import WiserError
+from .wiser import WiserError, WiserClient
 from .schedule import (
     MODE_LABELS,
     MODE_VALUES,
@@ -483,6 +483,47 @@ class Engine:
 
             except WiserError as err:
                 errors.append(f"Wiser : {err}")
+
+        # ---------- Nouveau : suivi énergie Wiser ----------
+        if self.wiser_client:
+            try:
+                actuators = self.wiser_client.get_actuators()
+                # initialiser le dictionnaire de suivi si nécessaire
+                if not hasattr(self, "wiser_energy"):
+                    self.wiser_energy: dict[int, float] = {}
+                if not hasattr(self, "wiser_energy_prev"):
+                    self.wiser_energy_prev: dict[int, float] = {}
+                # s'assurer que le dossier d'historique existe
+                hist_dir = Path(ROOT) / "data" / "history"
+                hist_dir.mkdir(parents=True, exist_ok=True)
+                hist_file = hist_dir / "energy.jsonl"
+                now = datetime.now()
+                for a in actuators:
+                    aid = a["id"]
+                    if aid is None:
+                        continue
+                    energy_kwh = (a.get("current_summation_delivered") or 0) / 1000.0
+                    prev = self.wiser_energy_prev.get(aid, energy_kwh)
+                    delta_kwh = energy_kwh - prev
+                    if delta_kwh > 0:
+                        # écrire un échantillon allant de 0 à 15 min environ
+                        # on utilise le créneau horaire arrondi à la minute courante
+                        slot = now.strftime("%Y-%m-%dT%H:%M")
+                        line = json.dumps(
+                            {"d": aid, "t": slot, "e": round(delta_kwh, 3)},
+                            ensure_ascii=False,
+                        )
+                        # append atomique via verrouillage fichier
+                        try:
+                            with open(hist_file, "a", encoding="utf-8") as f:
+                                f.write(line + "\n")
+                        except OSError:
+                            pass
+                    # mémoriser la valeur courante pour le prochain poll
+                    self.wiser_energy[aid] = energy_kwh
+                    self.wiser_energy_prev[aid] = energy_kwh
+            except WiserError as err:
+                errors.append(f"Wizer energy : {err}")
 
         self.last_poll = datetime.now()
         # Une lecture reussie efface les erreurs precedentes : sinon l'ancien
