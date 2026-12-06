@@ -2767,6 +2767,10 @@ async function openRoomEditor(room) {
   const hc = room?.heating_curve;
   const hcEnabled = hc === true || hc?.enabled === true;
   const preheatEnabled = room?.preheat === true;
+  // Un seul interrupteur pilote les deux réglages : la courbe de chauffe et le
+  // préchauffage intelligent. Un état hérité où un seul des deux est actif
+  // s'affiche donc comme activé, et le prochain changement aligne les deux.
+  const curvePreheatEnabled = hcEnabled || preheatEnabled;
   const hcInfo = hc && typeof hc === "object" ? hc : {};
   const hcTable = Array.isArray(hcInfo.table) ? hcInfo.table : [];
   const hcWeatherHint = hcInfo.t_out != null
@@ -2807,14 +2811,9 @@ async function openRoomEditor(room) {
     <p class="hint">Le thermostat mesure la température (appareil Atlantic ou capteur dédié), l'actionneur chauffe ou refroidit. Sur Wiser, la zone fait les deux.</p>
     ${room ? `
     ${row(
-      "Courbe de chauffe",
-      "Avance à la consigne, calculée depuis l'historique",
-      `<label class="switch" title="Courbe de chauffe"><input type="checkbox" data-heating-curve${hcEnabled ? " checked" : ""}><span class="track"></span></label>`
-    )}
-    ${row(
-      "Préchauffage intelligent",
-      "Anticipe la montée de consigne avec la météo. Utilise la courbe si elle est activée, sinon un modèle par défaut.",
-      `<label class="switch" title="Préchauffage intelligent"><input type="checkbox" data-preheat${preheatEnabled ? " checked" : ""}><span class="track"></span></label>`
+      "Courbe de chauffe & préchauffage intelligent",
+      "Un seul réglage pour les deux : avance à la consigne calculée depuis l'historique et anticipation de la montée de consigne avec la météo.",
+      `<label class="switch" title="Courbe de chauffe et préchauffage intelligent"><input type="checkbox" data-curve-preheat${curvePreheatEnabled ? " checked" : ""}><span class="track"></span></label>`
     )}
     ${hcEnabled ? `
     <details class="stack">
@@ -2868,31 +2867,21 @@ async function openRoomEditor(room) {
   });
 
   if (room) {
-    const hcToggle = body.querySelector("[data-heating-curve]");
-    hcToggle?.addEventListener("change", async () => {
-      hcToggle.disabled = true;
+    const curvePreheatToggle = body.querySelector("[data-curve-preheat]");
+    curvePreheatToggle?.addEventListener("change", async () => {
+      curvePreheatToggle.disabled = true;
+      const enabled = curvePreheatToggle.checked;
       try {
-        await put(`/api/rooms/${room.id}`, { heating_curve: hcToggle.checked });
+        await put(`/api/rooms/${room.id}`, {
+          heating_curve: enabled,
+          preheat: enabled,
+        });
         await refreshState({ silent: true });
         // Re-rendre l'éditeur pour afficher/masquer la table avec les données fraîches.
         await openRoomEditor(room);
       } catch (err) {
-        hcToggle.checked = !hcToggle.checked;
-        hcToggle.disabled = false;
-        toastError(err);
-      }
-    });
-
-    const preheatToggle = body.querySelector("[data-preheat]");
-    preheatToggle?.addEventListener("change", async () => {
-      preheatToggle.disabled = true;
-      try {
-        await put(`/api/rooms/${room.id}`, { preheat: preheatToggle.checked });
-        await refreshState({ silent: true });
-        await openRoomEditor(room);
-      } catch (err) {
-        preheatToggle.checked = !preheatToggle.checked;
-        preheatToggle.disabled = false;
+        curvePreheatToggle.checked = !curvePreheatToggle.checked;
+        curvePreheatToggle.disabled = false;
         toastError(err);
       }
     });

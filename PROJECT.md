@@ -55,6 +55,11 @@ import, energy stats, logs and backup. Runs on a Raspberry Pi next to the house.
   stored brands. `ecasa/storage.py` local changes from another session (`energy-*.jsonl`
   per-month files) were discarded in favour of `origin/main` (`2c5ce2b`): they were
   incompatible with the committed `/api/energy/history` reader of `data/history/energy.jsonl`.
+- 2026-12-06: Room settings now expose a **single** toggle ("Courbe de chauffe & préchauffage
+  intelligent") that writes both room flags (`heating_curve` and `preheat`) in one `PUT
+  /api/rooms/{id}`. Legacy rooms with only one flag set display the toggle as on; the next
+  change aligns both. Backend API still accepts the two flags separately (engine/tests rely on
+  `preheat` alone).
 
 ## Known issues
 - Frisquet connector is **beta**: the cloud API is unofficial and was not validated against a
