@@ -236,8 +236,8 @@ export default {
         <div id="statsContent">
           <div class="boot" style="min-height:240px"><span class="spinner"></span><p>Chargement des mesures…</p></div>
         </div>
-        ${showWiserEnergy ? `<div id="energyContent" class="mt-2"></div>` : ""}
         <div id="medEnergyContent" class="mt-2"></div>
+         ${showWiserEnergy ? `<div id="energyContent" class="mt-2"></div>` : ""}
       </div>
     `;
 
