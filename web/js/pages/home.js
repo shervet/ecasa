@@ -501,7 +501,15 @@ function paintRooms() {
             </span>
             <span class="room-target-meta">
               ${advanceBadge}
-              ${summary.until ? `jusqu'à ${fmtTime(summary.until)}` : next ? `${inWords(next.in_minutes)} → ${fmtTemp(next.temp)} °C` : "planning"}
+              ${summary.until
+              ? `jusqu'à ${fmtTime(summary.until)}`
+              : next
+                ? (() => {
+                    const now = new Date();
+                    const nextTime = new Date(now.getTime() + Number(next.in_minutes) * 60000);
+                    return `${fmtTime(nextTime)} → ${fmtTemp(next.temp)} °C`;
+                  })()
+                : "planning"}
             </span>
           </div>
         </div>
