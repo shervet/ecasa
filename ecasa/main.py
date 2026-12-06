@@ -275,6 +275,18 @@ def load_config(force: bool = False) -> dict:
             single = int(merged.get("pronote_room_id") or 0)
             if single:
                 merged["pronote_room_ids"] = [single]
+        # Migration : un connecteur ajouté après coup (ex. Frisquet) doit
+        # apparaître dans les réglages, inactif par défaut, sans écraser les
+        # valeurs déjà enregistrées pour les autres marques.
+        stored_connectors = merged.get("connectors")
+        connectors = connector_registry.default_settings()
+        if isinstance(stored_connectors, dict):
+            for connector_id, values in stored_connectors.items():
+                if connector_id in connectors and isinstance(values, dict):
+                    connectors[connector_id].update(
+                        {str(key): str(value) for key, value in values.items()}
+                    )
+        merged["connectors"] = connectors
         _config_cache = merged
         return dict(merged)
 

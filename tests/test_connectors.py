@@ -64,23 +64,26 @@ DAIKIN_ROUTES = {
 
 
 class CatalogTests(unittest.TestCase):
-    def test_catalog_lists_the_four_systems(self):
+    def test_catalog_lists_every_system(self):
         ids = [item["id"] for item in connectors.catalog()]
-        self.assertEqual(ids, ["daikin", "bosch", "netatmo", "mitsubishi"])
+        self.assertEqual(
+            ids, ["daikin", "bosch", "netatmo", "mitsubishi", "frisquet"]
+        )
 
     def test_catalog_exposes_fields_without_values(self):
         for item in connectors.catalog():
             self.assertTrue(item["label"])
-            self.assertIn(item["status"], ("ready", "pairing"))
+            self.assertIn(item["status"], ("ready", "beta", "pairing"))
             for field in item["fields"]:
                 self.assertIn("key", field)
                 self.assertIn("label", field)
                 self.assertNotIn("value", field)
 
-    def test_every_connector_is_ready(self):
+    def test_every_connector_has_expected_status(self):
         statuses = {item["id"]: item["status"] for item in connectors.CONNECTORS}
         for cid in ("daikin", "bosch", "netatmo", "mitsubishi"):
             self.assertEqual(statuses[cid], "ready")
+        self.assertEqual(statuses["frisquet"], "beta")
 
 
 class SettingsTests(unittest.TestCase):
@@ -91,6 +94,13 @@ class SettingsTests(unittest.TestCase):
                 set(defaults[item["id"]]),
                 {field["key"] for field in item["fields"]},
             )
+
+    def test_new_connectors_are_inactive_by_default(self):
+        defaults = connectors.default_settings()
+        public = connectors.public_settings({})
+        for item in connectors.CONNECTORS:
+            self.assertEqual(defaults[item["id"]]["enabled"], "0")
+            self.assertEqual(public[item["id"]]["enabled"], "0")
 
     def test_public_settings_masks_secrets(self):
         config = {
@@ -108,6 +118,23 @@ class SettingsTests(unittest.TestCase):
             {"mitsubishi": {"email": "a@b.c", "password": ""}}, current
         )
         self.assertEqual(merged["mitsubishi"]["password"], "s3cret")
+
+    def test_merge_keeps_connector_inactive_when_saving_credentials(self):
+        current = {
+            "frisquet": {
+                "email": "",
+                "password": "",
+                "site": "",
+                "disabled_devices": "",
+                "enabled": "0",
+            }
+        }
+        merged = connectors.merge_settings(
+            {"frisquet": {"email": "a@b.c", "password": "secret", "site": "0"}},
+            current,
+        )
+        self.assertEqual(merged["frisquet"]["email"], "a@b.c")
+        self.assertEqual(merged["frisquet"]["enabled"], "0")
 
     def test_merge_drops_empty_and_unknown_entries(self):
         self.assertEqual(connectors.merge_settings({"nope": {"x": "1"}}, {}), {})
@@ -253,6 +280,90 @@ class MelCloudTests(unittest.TestCase):
     def test_missing_credentials_is_reported(self):
         with self.assertRaises(ValueError):
             connectors.melcloud_snapshot({})
+
+
+class FrisquetTests(unittest.TestCase):
+    settings = {"email": "a@b.c", "password": "secret"}
+
+    def routes(self):
+        return {
+            "authentifications": {
+                "token": "tok",
+                "utilisateur": {
+                    "sites": [{"identifiant_chaudiere": "CH1", "nom": "Maison"}]
+                },
+            },
+            "/sites/CH1": {
+                "nom": "Maison",
+                "produit": {
+                    "chaudiere": "Frisquet",
+                    "gamme": "Evo",
+                    "puissance": "23",
+                },
+                "zones": [
+                    {
+                        "numero": 1,
+                        "nom": "Salon",
+                        "carac_zone": {
+                            "TAMB": 164,
+                            "CAMB": 160,
+                            "CONS_CONF": 200,
+                            "CONS_RED": 160,
+                            "CONS_HG": 80,
+                            "SELECTEUR": 5,
+                            "DERO": False,
+                        },
+                    }
+                ],
+            },
+            "/ordres/CH1": {"ok": True},
+        }
+
+    def test_snapshot_reads_zones(self):
+        with mock.patch.object(connectors, "_http", fake_http(self.routes())):
+            result = connectors.frisquet_snapshot(self.settings)
+        device = result["devices"][0]
+        self.assertEqual(result["site"], "Maison")
+        self.assertEqual(device["id"], "CH1:1")
+        self.assertEqual(device["name"], "Salon")
+        self.assertEqual(device["ambient"], 16.4)
+        self.assertEqual(device["temp"], 20.0)
+        self.assertEqual(device["mode"], "auto")
+
+    def test_apply_sends_selected_mode_and_setpoint(self):
+        captured = {}
+
+        def order(method, url, body):
+            captured["body"] = json.loads(body.decode("utf-8"))
+            return {"ok": True}
+
+        routes = self.routes()
+        routes["/ordres/CH1"] = order
+        with mock.patch.object(connectors, "_http", fake_http(routes)):
+            connectors.frisquet_apply(self.settings, "CH1:1", "heat", 21.5)
+        self.assertEqual(
+            captured["body"],
+            [
+                {"cle": "SELECTEUR_Z1", "valeur": "6"},
+                {"cle": "CONS_CONF_Z1", "valeur": "215"},
+            ],
+        )
+
+    def test_apply_rejects_unsupported_mode(self):
+        with self.assertRaises(ValueError):
+            connectors.frisquet_apply(self.settings, "CH1:1", "cool", 20)
+
+    def test_missing_credentials_is_reported(self):
+        with self.assertRaises(ValueError):
+            connectors.frisquet_snapshot({})
+
+    def test_disabled_connector_makes_no_network_call(self):
+        def boom(*args, **kwargs):
+            raise AssertionError("aucun appel API attendu")
+
+        with mock.patch.object(connectors, "_http", boom):
+            result = connectors.snapshot("frisquet", {"enabled": "0"})
+        self.assertEqual(result["devices"], [])
 
 
 class NetatmoTests(unittest.TestCase):

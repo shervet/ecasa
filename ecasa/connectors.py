@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import base64
 import json
+import secrets
 import ssl
+import string
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -28,6 +30,7 @@ from pathlib import Path
 
 MELCLOUD_URL = "https://app.melcloud.com/Mitsubishi.Wifi.Client"
 NETATMO_URL = "https://api.netatmo.com"
+FRISQUET_URL = "https://fcutappli.frisquet.com/api/v1"
 
 CONNECTORS = [
     {
@@ -135,6 +138,38 @@ CONNECTORS = [
             },
         ],
     },
+    {
+        "id": "frisquet",
+        "label": "Frisquet",
+        "kind": "cloud",
+        "status": "beta",
+        "description": (
+            "Chaudières Frisquet Connect via le cloud (API mobile). "
+            "Utilise l'e-mail et le mot de passe du compte Frisquet Connect ; "
+            "les zones de la chaudière apparaissent après synchronisation. "
+            "Nécessite le boîtier Frisquet Connect relié à la chaudière."
+        ),
+        "fields": [
+            {
+                "key": "email",
+                "label": "Identifiant Frisquet Connect",
+                "type": "text",
+                "placeholder": "adresse@exemple.fr",
+            },
+            {
+                "key": "password",
+                "label": "Mot de passe Frisquet Connect",
+                "type": "password",
+                "secret": True,
+            },
+            {
+                "key": "site",
+                "label": "Numéro de site",
+                "type": "text",
+                "placeholder": "0 (premier site du compte)",
+            },
+        ],
+    },
 ]
 
 # Champ interne : identifiants des appareils dont le pilotage est coupé.
@@ -146,11 +181,14 @@ DISABLED_DEVICES_FIELD = {
     "hidden": True,
 }
 # Interrupteur de la marque / du modèle (panneau replié).
+# Inactif par défaut : un système fraîchement ajouté ne doit pas interroger
+# son cloud tant que l'utilisateur ne l'a pas activé explicitement.
 ENABLED_FIELD = {
     "key": "enabled",
     "label": "Connecteur actif",
     "type": "text",
     "hidden": True,
+    "default": "0",
 }
 for _item in CONNECTORS:
     _item["fields"] = [
@@ -781,17 +819,202 @@ def bosch_apply(settings: dict, device_id, mode: str, temp: float) -> dict:
     return {"ok": True, "applied": payload}
 
 
+# ----------------------------------------------------------------- Frisquet
+
+
+def _frisquet_auth(settings: dict) -> tuple[str, list[dict]]:
+    """Connecte le compte Frisquet Connect et renvoie (jeton, sites)."""
+    email = str(settings.get("email") or "").strip()
+    password = str(settings.get("password") or "")
+    if not email or not password:
+        raise ValueError("Identifiant ou mot de passe Frisquet Connect manquant")
+    # L'API mobile exige un identifiant d'application aléatoire de 22 caractères.
+    app_id = "".join(
+        secrets.choice(string.ascii_letters + string.digits) for _ in range(22)
+    )
+    try:
+        data = _json_call(
+            "POST",
+            f"{FRISQUET_URL}/authentifications?app_id={app_id}",
+            headers={
+                "Accept-Language": "FR",
+                "Android-Version": "2.8.1",
+                "User-Agent": "okhttp/4.12.0",
+            },
+            payload={
+                "locale": "fr",
+                "email": email,
+                "password": password,
+                "type_client": "IOS",
+            },
+            timeout=15,
+        )
+    except ValueError as err:
+        raise ValueError(f"Connexion Frisquet refusée ({err})") from err
+    token = str(data.get("token") or "")
+    utilisateur = data.get("utilisateur")
+    sites = utilisateur.get("sites") if isinstance(utilisateur, dict) else []
+    sites = [site for site in (sites or []) if isinstance(site, dict)]
+    if not token or not sites:
+        raise ValueError("Connexion Frisquet refusée : compte ou site introuvable")
+    return token, sites
+
+
+def _frisquet_site(settings: dict, sites: list[dict]) -> dict:
+    """Sélectionne le site du compte (champ « site », index tolérant)."""
+    raw = str(settings.get("site") or "").strip()
+    try:
+        index = int(raw) if raw else 0
+    except ValueError:
+        index = 0
+    if index < 0 or index >= len(sites):
+        index = 0
+    site = sites[index]
+    if not str(site.get("identifiant_chaudiere") or "").strip():
+        raise ValueError("Identifiant de chaudière Frisquet introuvable")
+    return site
+
+
+def _frisquet_read(settings: dict) -> tuple[str, str, dict, dict]:
+    token, sites = _frisquet_auth(settings)
+    site = _frisquet_site(settings, sites)
+    identifiant = str(site.get("identifiant_chaudiere") or "").strip()
+    data = _json_call(
+        "GET",
+        f"{FRISQUET_URL}/sites/{urllib.parse.quote(identifiant, safe='')}"
+        f"?token={urllib.parse.quote(token, safe='')}",
+        headers={"User-Agent": "okhttp/4.12.0"},
+        timeout=15,
+    )
+    if not isinstance(data, dict) or not data:
+        raise ValueError("Réponse Frisquet vide ou inattendue")
+    return token, identifiant, site, data
+
+
+def _frisquet_tenth(value, default=None):
+    """Convertit une valeur Frisquet en dixièmes de °C (164 -> 16.4)."""
+    number = _float(value)
+    return default if number is None else round(number / 10, 1)
+
+
+def frisquet_snapshot(settings: dict) -> dict:
+    """Lit les zones d'une chaudière Frisquet Connect."""
+    _, identifiant, site, data = _frisquet_read(settings)
+    site_name = str(data.get("nom") or site.get("nom") or "Frisquet")
+    produit = data.get("produit")
+    produit = produit if isinstance(produit, dict) else {}
+    model = " ".join(
+        str(produit.get(key) or "").strip()
+        for key in ("chaudiere", "gamme", "puissance")
+    ).strip()
+    devices = []
+    zones = data.get("zones")
+    for position, zone in enumerate(zones if isinstance(zones, list) else [], start=1):
+        if not isinstance(zone, dict):
+            continue
+        carac = zone.get("carac_zone")
+        carac = carac if isinstance(carac, dict) else {}
+        numero = zone.get("numero") or carac.get("numero") or position
+        selector = _float(carac.get("SELECTEUR"), 5)
+        selector = int(selector) if selector is not None else 5
+        derogation = bool(carac.get("DERO"))
+        ambient = _frisquet_tenth(carac.get("TAMB"))
+        target = _frisquet_tenth(carac.get("CAMB"))
+        if selector == 8:
+            setpoint = _frisquet_tenth(carac.get("CONS_HG"))
+        elif selector == 7:
+            setpoint = _frisquet_tenth(carac.get("CONS_RED"))
+        else:
+            setpoint = _frisquet_tenth(carac.get("CONS_CONF"))
+        heating = target is not None and ambient is not None and target > ambient
+        if derogation:
+            mode = "heat" if heating else "off"
+        elif selector == 5:
+            mode = "auto"
+        else:
+            mode = "heat" if heating else "off"
+        device = {
+            "id": f"{identifiant}:{numero}",
+            "name": str(zone.get("nom") or f"Zone {numero}"),
+            "mode": mode,
+            "temp": setpoint if setpoint is not None else (target or 20.0),
+            "ambient": ambient,
+            "online": True,
+        }
+        if model:
+            device["model"] = model
+        devices.append(device)
+    if not devices:
+        raise ValueError("Aucune zone Frisquet sur ce site")
+    return {
+        "ok": True,
+        "devices": devices,
+        "site": site_name,
+        "identifiant_chaudiere": identifiant,
+    }
+
+
+FRISQUET_MODES = {"auto": 5, "heat": 6, "off": 8}
+
+
+def frisquet_apply(settings: dict, device_id, mode: str, temp: float) -> dict:
+    """Applique une consigne à une zone Frisquet (ordres mobiles)."""
+    if mode not in FRISQUET_MODES:
+        raise ValueError(
+            "Mode non pris en charge par une chaudière Frisquet "
+            "(auto, heat ou off)."
+        )
+    try:
+        consigne = float(temp)
+    except (TypeError, ValueError) as err:
+        raise ValueError("Consigne Frisquet invalide") from err
+    if not 5 <= consigne <= 25:
+        raise ValueError("La consigne Frisquet doit être comprise entre 5 et 25 °C")
+    token, sites = _frisquet_auth(settings)
+    site = _frisquet_site(settings, sites)
+    identifiant = str(site.get("identifiant_chaudiere") or "").strip()
+    # Les appareils sont exposés sous la forme « identifiant:zone ».
+    numero = str(device_id or "").rsplit(":", 1)[-1].strip()
+    if not numero.isdigit():
+        numero = "1"
+    orders = [
+        {"cle": f"SELECTEUR_Z{numero}", "valeur": str(FRISQUET_MODES[mode])}
+    ]
+    if mode == "heat":
+        orders.append(
+            {
+                "cle": f"CONS_CONF_Z{numero}",
+                "valeur": str(int(round(consigne * 10))),
+            }
+        )
+    response = _json_call(
+        "POST",
+        f"{FRISQUET_URL}/ordres/{urllib.parse.quote(identifiant, safe='')}"
+        f"?token={urllib.parse.quote(token, safe='')}",
+        headers={
+            "Accept-Language": "FR",
+            "Android-Version": "2.8.1",
+            "User-Agent": "okhttp/4.12.0",
+        },
+        payload=orders,
+        timeout=15,
+    )
+    return {"ok": True, "applied": orders, "response": response}
+
+
 SNAPSHOTS = {
     "daikin": daikin_snapshot,
     "bosch": bosch_snapshot,
     "netatmo": netatmo_snapshot,
     "mitsubishi": melcloud_snapshot,
+    "frisquet": frisquet_snapshot,
 }
 APPLIERS = {
     "daikin": lambda settings, device, mode, temp: daikin_apply(settings, mode, temp),
     "bosch": bosch_apply,
     "netatmo": netatmo_apply,
     "mitsubishi": melcloud_apply,
+    "frisquet": frisquet_apply,
 }
 
 
@@ -830,7 +1053,9 @@ def catalog() -> list[dict]:
 
 def default_settings() -> dict:
     return {
-        item["id"]: {field["key"]: "" for field in item["fields"]}
+        item["id"]: {
+            field["key"]: str(field.get("default") or "") for field in item["fields"]
+        }
         for item in CONNECTORS
     }
 
@@ -843,7 +1068,7 @@ def public_settings(config: dict) -> dict:
         values = stored.get(item["id"]) or {}
         entry: dict[str, object] = {}
         for field in item["fields"]:
-            value = str(values.get(field["key"]) or "")
+            value = str(values.get(field["key"]) or field.get("default") or "")
             if field.get("secret"):
                 entry[f"{field['key']}_set"] = bool(value)
             else:

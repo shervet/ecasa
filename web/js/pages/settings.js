@@ -559,9 +559,9 @@ function roomsSection() {
 }
 
 /**
- * Panneaux dépliables des autres systèmes (Daikin, Bosch, Netatmo, Mitsubishi).
- * Le catalogue vient de `GET /api/meta` : ajouter un connecteur côté backend
- * suffit pour qu'il apparaisse ici.
+ * Panneaux dépliables des autres systèmes (Daikin, Bosch, Netatmo, Mitsubishi,
+ * Frisquet). Le catalogue vient de `GET /api/meta` : ajouter un connecteur côté
+ * backend suffit pour qu'il apparaisse ici.
  */
 function connectorPanels(c) {
   const catalog = Array.isArray(store.meta?.connectors) ? store.meta.connectors : [];
@@ -2010,7 +2010,8 @@ async function saveSection(name, button, { silent = false } = {}) {
     } else {
       const body = collect(container);
       if (name === "devices") {
-        // Connecteurs des autres systèmes (Daikin, Bosch, Netatmo, Mitsubishi).
+        // Connecteurs des autres systèmes (Daikin, Bosch, Netatmo, Mitsubishi,
+        // Frisquet).
         const connectors = {};
         container.querySelectorAll("[data-connector]").forEach((node) => {
           const [connectorId, key] = String(node.dataset.connector || "").split(":");

@@ -2,8 +2,8 @@
 
 ## Goal
 Self-hosted Python web app (PWA) driving Atlantic/Cozytouch heating + AC, Schneider
-Wiser, Daikin/Bosch/Netatmo/Mitsubishi, weekly schedule (weeks A/B), Pronote import,
-energy stats, logs and backup. Runs on a Raspberry Pi next to the house.
+Wiser, Daikin/Bosch/Netatmo/Mitsubishi/Frisquet, weekly schedule (weeks A/B), Pronote
+import, energy stats, logs and backup. Runs on a Raspberry Pi next to the house.
 
 ## Stack
 - Backend: Python 3 stdlib only (`python -m ecasa.main`), 2 optional deps (pronotepy, Bosch cert).
@@ -48,8 +48,18 @@ energy stats, logs and backup. Runs on a Raspberry Pi next to the house.
   >17°C = warm orange, off = faint gray). Updated `planning.js` to use `tempColor(slot.temp)`
   instead of `modeColor(slot.mode)` for slot background colors. Removed unused `modeColor`
   import.
+- 2026-12-06: Added the Frisquet connector (`fcutappli.frisquet.com/api/v1`, unofficial mobile
+  API): e-mail/password + optional site index, read zones via `/sites/{id}`, orders via
+  `/ordres/{id}` (`SELECTEUR_Z*`, `CONS_CONF_Z*`). Connectors are now inactive by default
+  (`enabled = "0"`), and `load_config()` merges new connector defaults without overwriting
+  stored brands. `ecasa/storage.py` local changes from another session (`energy-*.jsonl`
+  per-month files) were discarded in favour of `origin/main` (`2c5ce2b`): they were
+  incompatible with the committed `/api/energy/history` reader of `data/history/energy.jsonl`.
 
 ## Known issues
+- Frisquet connector is **beta**: the cloud API is unofficial and was not validated against a
+  real Frisquet Connect account. Keep it disabled until tested; `Synchroniser`/`Tester` only
+  run when the brand switch is on.
 - Memory graph samples go through `add_sample(0, mem%, rssMB)` and still honour the 15 s
   `min_interval`; `d32940a6` did not actually remove that limit.
 - Pi IP is DHCP-assigned (`.132` → `.133`). Android source is already correct:
