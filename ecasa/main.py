@@ -3039,7 +3039,7 @@ def _room_actuator(store, room: dict):
         except (TypeError, ValueError):
             device = None
     if device is None:
-        for candidate in store.devices():
+        for candidate in self.app.store.devices():
             if int(candidate.get("room_id") or 0) == room_id:
                 device = candidate
                 break
@@ -4093,7 +4093,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(400, {"error": "Paramètre room_id manquant"})
                     return
                 device = next(
-                    (item for item in app.store.devices()
+                    (item for item in app.self.app.store.devices()
                      if int(item["device_id"]) == device_id),
                     None,
                 )
@@ -4348,16 +4348,8 @@ class Handler(BaseHTTPRequestHandler):
             # store n'en expose qu'une (cas d'une installation mono-piece),
             # sinon elles restent dans un groupe "Non attribue".
             room_to_device: dict[int, int] = {}
-            for stored in store.devices():
-                if stored.get("device_type") != "wiser":
-                    continue
-                wiser_room_id = stored.get("wiser_room_id")
-                if wiser_room_id is None:
-                    continue
-                room_to_device.setdefault(int(wiser_room_id), int(stored["device_id"]))
-
             room_names: dict[int, str] = {}
-            for stored in store.devices():
+            for stored in self.app.store.devices():
                 if stored.get("device_type") != "wiser":
                     continue
                 wiser_room_id = stored.get("wiser_room_id")
@@ -4366,13 +4358,14 @@ class Handler(BaseHTTPRequestHandler):
                 room_id = stored.get("room_id")
                 label = "Non attribue"
                 if room_id is not None:
-                    room = store.room(int(room_id))
+                    room = self.app.store.room(int(room_id))
                     if room and room.get("name"):
                         label = str(room["name"])
                 else:
                     # Pas de piece eCasa associee : on retombe sur le nom du
                     # device Wiser ("Salon (Wiser)").
                     label = str(stored.get("name") or "Non attribue")
+                room_to_device.setdefault(int(wiser_room_id), int(stored["device_id"]))
                 room_names.setdefault(int(wiser_room_id), label)
 
             # Piece de repli pour les lignes sans "r" (historique anterieur).
@@ -5816,7 +5809,7 @@ def main() -> None:
     if mock:
         # S'il y a déjà des appareils (migration), la simulation les reprend :
         # pas d'appareils fictifs qui viendraient polluer l'état réel.
-        client = MockAtlanticClient(store.devices())
+        client = MockAtlanticClient(self.app.store.devices())
         print("[mode] SIMULATION : aucun identifiant fourni, données fictives.")
     else:
         client = AtlanticClient(str(config["email"]), str(config["password"]))
@@ -5840,7 +5833,7 @@ def main() -> None:
     weather_service = WeatherService()
     engine = Engine(store, client, wiser_client=wiser_client, weather=weather_service, config_getter=load_config)
 
-    preexisting_devices = bool(store.devices())
+    preexisting_devices = bool(self.app.store.devices())
     try:
         engine.poll()
         engine.seed_demo(include_history=not preexisting_devices)
