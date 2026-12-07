@@ -4401,6 +4401,19 @@ class Handler(BaseHTTPRequestHandler):
                             except (TypeError, ValueError):
                                 label = None
                         if label is None:
+                            # Lignes ecrites avant l'ajout du champ "r" :
+                            # l'identifiant de l'actionneur suit la convention
+                            # eCasa (l'actionneur d'une zone porte l'identifiant
+                            # de la zone, le device eCasa vaut 9000 + room_id).
+                            # On ne l'applique que si cet identifiant
+                            # correspond a une zone Wiser configuree.
+                            actuator_id = rec.get("d")
+                            if actuator_id is not None:
+                                try:
+                                    label = room_names.get(int(actuator_id))
+                                except (TypeError, ValueError):
+                                    label = None
+                        if label is None:
                             label = fallback_label or "Non attribue"
                         iso = day.isocalendar()
                         per_piece[label]["daily"][day.isoformat()] += value

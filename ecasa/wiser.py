@@ -314,6 +314,10 @@ class WiserClient:
         self.host = host.strip().rstrip("/")
         self.secret = secret.strip()
         self.timeout = timeout
+        # Tables de recoupement actionneur -> pièce, remplies par
+        # get_rooms() (le domain est lu à chaque poll).
+        self._device_rooms: dict[int, int] = {}
+        self._room_ids: set[int] = set()
 
     def _url(self, path: str) -> str:
         base = self.host
@@ -363,18 +367,31 @@ class WiserClient:
 
         Chaque entrée contient :
         - id: identifiant de l'actionneur
-        - room_id: pièce Wiser de rattachement (None si le hub ne la fournit
-          pas — voir ``_device_rooms``, rempli par ``get_rooms()``)
+        - room_id: pièce Wiser de rattachement (None si le hub ne permet pas
+          de la déduire — voir les trois stratégies ci-dessous)
         - output_type: type de sortie (ex. "FilPilote")
         - measured_temperature: température ambiante lue par l'actionneur (dixièmes de °C)
         - occupied_heating_set_point: consigne actuelle (dizaines de °C * 10)
         - current_summation_delivered: énergie cumulée délivrée (Wh)
         - instantaneous_demand: demande de puissance instantanée (W)
+
+        Le rattachement à une pièce est cherché dans l'ordre :
+
+        1. la pièce figure directement sur l'actionneur (``room``,
+           ``RoomId``…) selon le firmware ;
+        2. le recoupement ``Device`` -> pièce, quand le hub expose la
+           collection ``Device`` avec un actionneur et sa zone ;
+        3. la convention eCasa : le device d'une zone Wiser porte
+           l'identifiant ``9000 + room_id``, et l'actionneur d'une zone
+           porte le même identifiant que la zone (3 -> 9003). Ce repli
+           n'est appliqué que si l'identifiant correspond effectivement
+           à une zone connue du hub.
         """
         data = self._request("GET", "/data/domain/HeatingActuator")
         if not isinstance(data, list):
             return []
         device_rooms = getattr(self, "_device_rooms", {}) or {}
+        known_rooms = set(getattr(self, "_room_ids", set()) or set())
         result: list[dict] = []
         for a in data:
             if not isinstance(a, dict):
@@ -385,6 +402,10 @@ class WiserClient:
             room_id = _as_int(_first(a, "room", "Room", "RoomId", "roomId"))
             if room_id is None:
                 room_id = device_rooms.get(aid)
+            if room_id is None and aid is not None and aid in known_rooms:
+                # Convention eCasa : l'actionneur d'une zone porte l'identifiant
+                # de la zone (le device eCasa vaut 9000 + room_id).
+                room_id = aid
             result.append(
                 {
                     "id": aid,
@@ -422,6 +443,18 @@ class WiserClient:
             room = _as_int(_first(device, "room", "Room", "RoomId", "roomId"))
             if dev_id is not None and room is not None:
                 self._device_rooms[dev_id] = room
+
+        # Identifiants des pièces connues du hub : permet à get_actuators()
+        # d'appliquer le repli par convention (identifiant d'actionneur =
+        # identifiant de zone) sans attribuer un actionneur à une zone
+        # inexistante.
+        self._room_ids = set()
+        for raw_room in raw_rooms:
+            if not isinstance(raw_room, dict):
+                continue
+            room_id = _as_int(raw_room.get("id"))
+            if room_id is not None:
+                self._room_ids.add(room_id)
 
         # Les thermostats d'ambiance vivent dans une collection dédiée
         # (« RoomStat »). C'est là que se trouvent MeasuredTemperature et
