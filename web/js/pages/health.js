@@ -6,10 +6,12 @@ import { icon } from "../icons.js";
 import {
   bytes,
   escapeHtml,
+  fmtDate,
   fmtDateTime,
   fmtNumber,
   fmtPercent,
   fmtTime,
+  formatDateForLabel,
   uptime,
 } from "../utils.js";
 
@@ -194,7 +196,7 @@ function cardMemory(memory) {
     return cardShell(
       "server",
       "Mémoire eCasa",
-      "Relevé horaire depuis le démarrage",
+      "Données mémoire sur 7 derniers jours",
       "",
       `<p class="hint">Données de mémoire indisponibles</p>`
     );
@@ -202,7 +204,7 @@ function cardMemory(memory) {
   return cardShell(
     "server",
     "Mémoire eCasa",
-    "Relevé horaire depuis le démarrage",
+    "Évolution sur 7 derniers jours",
     "",
     memoryChartBody(memory, 420),
     " data-open-memory"
@@ -211,18 +213,27 @@ function cardMemory(memory) {
 
 function memorySeries(memory) {
   const samples = memory.samples || [];
-  const last = samples[samples.length - 1] || {};
+
+  // Filtrer les 7 derniers jours (l'API renvoie 60 points = 60 minutes = 1 heure, mais on garde 7 jours max)
+  const now = new Date();
+  const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const filtered = samples.filter((s) => {
+    const ts = new Date(s.ts);
+    return ts >= sevenDaysAgo;
+  });
+
+  const last = filtered.length > 0 ? filtered[filtered.length - 1] : {};
   const series = [
-    { key: "rss", label: "eCasa (Mo)", color: "var(--warm)", values: samples.map((s) => s.rss_mb) },
-    { key: "used", label: "RAM système (Mo)", color: "var(--primary)", values: samples.map((s) => s.used_mb) },
+    { key: "rss", label: "eCasa (Mo)", color: "var(--warm)", values: filtered.map((s) => s.rss_mb) },
+    { key: "used", label: "RAM système (Mo)", color: "var(--primary)", values: filtered.map((s) => s.used_mb) },
   ];
-  return { samples, last, series };
+  return { samples: filtered, last, series };
 }
 
 function memoryChartBody(memory, height) {
   const { samples, last, series } = memorySeries(memory);
   return `<div style="margin-top:12px">
-      ${lineChart({ series, labels: samples.map((s) => (s.ts || "").slice(11, 13)), height, unit: "Mo" })}
+      ${lineChart({ series, labels: samples.map((s) => formatDateForLabel(s.ts)), height, unit: "Mo" })}
       ${chartLegend(series)}
     </div>
     <div class="kpi-grid mt-2">

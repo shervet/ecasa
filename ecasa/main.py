@@ -2820,6 +2820,19 @@ def memory_sample(now=None):
     return sample
 
 
+def parse_memory_days(value, default: int = 7) -> int:
+    """Taille de la fenêtre glissante de la route ``/api/stats/memory``.
+
+    Accepté entre 1 et 31 jours (comme ``parse_energy_days``). Une valeur
+    absente ou illisible retombe sur 7 jours.
+    """
+    try:
+        size = int(value)
+    except (TypeError, ValueError):
+        return default
+    return min(31, max(1, size))
+
+
 def memory_history_snapshot():
     """Historique mémoire prêt pour l'interface (60 dernières minutes)."""
     with _MEMORY_HISTORY_LOCK:
@@ -4139,14 +4152,35 @@ class Handler(BaseHTTPRequestHandler):
             # une fuite mémoire sur plusieurs jours.
             # range=all retourne tout l'historique disponible (depuis le
             # démarrage, sans filtre de date).
+            # days=N retourne une fenêtre GLISSANTE de N jours (1 à 31)
+            # terminée maintenant : c'est la vue utilisée par la page santé
+            # (« 7 derniers jours »). Elle diffère de range=week, qui couvre
+            # une semaine calendaire (lundi → dimanche) et peut donc ne
+            # contenir qu'un seul jour.
             query = parse_qs(urlparse(self.path).query)
+            days_raw = (query.get("days") or [""])[0]
             range_name = (query.get("range") or ["day"])[0]
-            if range_name not in (*RANGES, "all"):
+            window_days = None
+            if days_raw != "":
+                window_days = parse_memory_days(days_raw)
+                range_name = "days"
+            elif range_name not in (*RANGES, "all"):
                 self._json(400, {"error": "Période invalide (day, week, month ou all)"})
                 return
             if range_name == "all":
                 rows = app.store.samples(0, datetime.min, datetime.now())
                 start = end = None
+            elif range_name == "days":
+                # Fenêtre glissante : N dates calendaires consécutives,
+                # la dernière étant aujourd'hui (minuit du jour J-N+1 → now).
+                now = datetime.now()
+                start_dt = datetime.combine(
+                    (now - timedelta(days=window_days - 1)).date(), dtime.min
+                )
+                end_dt = now
+                rows = app.store.samples(0, start_dt, end_dt)
+                start = start_dt.date().isoformat()
+                end = now.date().isoformat()
             else:
                 anchor = parse_anchor((query.get("date") or [""])[0])
                 today = datetime.now().date()
@@ -4159,24 +4193,24 @@ class Handler(BaseHTTPRequestHandler):
                 rows = app.store.samples(0, start_dt, end_dt)
                 start = start_date.isoformat()
                 end = end_date.isoformat()
-            self._json(
-                200,
-                {
-                    "device_id": 0,
-                    "device_name": "Mémoire eCasa",
-                    "range": range_name,
-                    "start": start,
-                    "end": end,
-                    "samples": [
-                        {
-                            "ts": row["ts"],
-                            "percent": row["ambient"],
-                            "rss_mb": row["setpoint"],
-                        }
-                        for row in rows
-                    ],
-                },
-            )
+            payload = {
+                "device_id": 0,
+                "device_name": "Mémoire eCasa",
+                "range": range_name,
+                "start": start,
+                "end": end,
+                "samples": [
+                    {
+                        "ts": row["ts"],
+                        "percent": row["ambient"],
+                        "rss_mb": row["setpoint"],
+                    }
+                    for row in rows
+                ],
+            }
+            if window_days is not None:
+                payload["days"] = window_days
+            self._json(200, payload)
             return
 
         if method == "GET" and path == "/api/stats/memory-realtime":

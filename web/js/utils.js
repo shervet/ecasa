@@ -368,3 +368,16 @@ export function deviceTempRange(device) {
     ? { min: resolvedMin, max: resolvedMax }
     : { min: resolvedMax, max: resolvedMin };
 }
+
+/**
+ * Formate une date pour un label d'axe X.
+ * Exemple: "2026-12-07T14:30:00" → "Lun 7 déc"
+ */
+export function formatDateForLabel(ts) {
+  const date = parseDate(ts);
+  if (!date) return "—";
+  const day = date.getDate();
+  const month = date.toLocaleString("fr-FR", { month: "short" });
+  const weekday = weekdayShort(date.getDay());
+  return `${weekday} ${day} ${month}`;
+}
