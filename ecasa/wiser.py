@@ -363,6 +363,8 @@ class WiserClient:
 
         Chaque entrée contient :
         - id: identifiant de l'actionneur
+        - room_id: pièce Wiser de rattachement (None si le hub ne la fournit
+          pas — voir ``_device_rooms``, rempli par ``get_rooms()``)
         - output_type: type de sortie (ex. "FilPilote")
         - measured_temperature: température ambiante lue par l'actionneur (dixièmes de °C)
         - occupied_heating_set_point: consigne actuelle (dizaines de °C * 10)
@@ -372,13 +374,21 @@ class WiserClient:
         data = self._request("GET", "/data/domain/HeatingActuator")
         if not isinstance(data, list):
             return []
+        device_rooms = getattr(self, "_device_rooms", {}) or {}
         result: list[dict] = []
         for a in data:
             if not isinstance(a, dict):
                 continue
+            aid = _as_int(a.get("id"))
+            # La pièce peut figer directement sur l'actionneur selon le
+            # firmware ; sinon on retombe sur le recoupement Device -> pièce.
+            room_id = _as_int(_first(a, "room", "Room", "RoomId", "roomId"))
+            if room_id is None:
+                room_id = device_rooms.get(aid)
             result.append(
                 {
-                    "id": _as_int(a.get("id")),
+                    "id": aid,
+                    "room_id": room_id,
                     "output_type": a.get("OutputType"),
                     "measured_temperature": _as_int(a.get("MeasuredTemperature")),
                     "occupied_heating_set_point": _as_int(a.get("OccupiedHeatingSetPoint")),
@@ -397,6 +407,21 @@ class WiserClient:
             raw_rooms = list(raw_rooms.values())
         if isinstance(devices, dict):
             devices = list(devices.values())
+
+        # Recoupement Device -> pièce : chaque entrée « Device » porte la
+        # pièce à laquelle elle appartient. Les identifiants des collections
+        # dédiées (HeatingActuator, RoomStat…) correspondent à ceux de
+        # « Device » pour un même équipement — c'est déjà ainsi que le
+        # RoomStat est rattaché plus bas. Cette table sert à ``get_actuators()``
+        # pour étiqueter l'énergie par pièce, sans requête supplémentaire.
+        self._device_rooms = {}
+        for device in devices:
+            if not isinstance(device, dict):
+                continue
+            dev_id = _as_int(device.get("id"))
+            room = _as_int(_first(device, "room", "Room", "RoomId", "roomId"))
+            if dev_id is not None and room is not None:
+                self._device_rooms[dev_id] = room
 
         # Les thermostats d'ambiance vivent dans une collection dédiée
         # (« RoomStat »). C'est là que se trouvent MeasuredTemperature et

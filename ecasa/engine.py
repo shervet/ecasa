@@ -532,9 +532,11 @@ class Engine:
                     if delta_kwh > 0 and hist_file is not None:
                         # Échantillon horodaté à la minute courante ; les
                         # lignes sont sommées côté API (aucun double comptage).
+                        # Le champ "r" (room_id) permet de ventiler par pièce.
                         slot = now.strftime("%Y-%m-%dT%H:%M")
+                        room_id = a.get("room_id")
                         line = json.dumps(
-                            {"d": aid, "t": slot, "e": round(delta_kwh, 3)},
+                            {"d": aid, "r": room_id, "t": slot, "e": round(delta_kwh, 3)},
                             ensure_ascii=False,
                         )
                         try:

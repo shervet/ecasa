@@ -118,6 +118,68 @@ async function loadWiserEnergy() {
   }
 }
 
+/**
+ * Construit les séries par pièce pour le graphique cumulé.
+ *
+ * Les périodes sont indexées par pièce : une pièce peut n'avoir des
+ * relevés que sur une partie de la fenêtre. On aligne donc chaque pièce
+ * sur la liste globale des périodes (ordre + bornes communes), sinon les
+ * tranches empilées seraient décalées d'une barre à l'autre.
+ */
+function wiserPerPieceSeries(payload, period, items) {
+  const perPiece = Array.isArray(payload?.per_piece) ? payload.per_piece : [];
+  if (!perPiece.length) return null;
+
+  const key = {
+    day: "daily",
+    week: "weekly",
+    month: "monthly",
+    year: "yearly",
+  }[period] || "daily";
+
+  // Clé d'identification d'une période (date / semaine / mois / année).
+  const periodKey = (item) => {
+    if (!item) return "";
+    if (key === "daily") return String(item.date || "");
+    if (key === "weekly") return String(item.week || item.label || "");
+    if (key === "monthly") return String(item.month || "");
+    return String(item.year || "");
+  };
+
+  // Index des périodes globales : c'est l'ordre d'affichage de référence.
+  const indexByKey = new Map();
+  items.forEach((item, index) => indexByKey.set(periodKey(item), index));
+
+  const palette = [
+    "var(--series-1)",
+    "var(--series-2)",
+    "var(--series-3)",
+    "var(--series-4)",
+    "var(--series-5)",
+    "var(--series-6)",
+  ];
+
+  const series = [];
+  perPiece.forEach((piece, pieceIndex) => {
+    const values = new Array(items.length).fill(0);
+    const periods = Array.isArray(piece?.[key]) ? piece[key] : [];
+    periods.forEach((entry) => {
+      const index = indexByKey.get(periodKey(entry));
+      if (index === undefined) return;
+      values[index] = Number(entry.total_kwh) || 0;
+    });
+    if (!values.some((value) => value > 0)) return;
+    series.push({
+      key: `piece-${pieceIndex}-${piece.label || ""}`,
+      label: piece.label || `Pièce ${pieceIndex + 1}`,
+      color: palette[pieceIndex % palette.length],
+      values,
+    });
+  });
+
+  return series.length ? series : null;
+}
+
 function paintWiserEnergy(payload) {
   const host = root?.querySelector("#energyContent");
   if (!host) return;
@@ -142,6 +204,17 @@ function paintWiserEnergy(payload) {
     ).join("")}
   </div>`;
 
+  // Ventilation par pièce : une série par pièce, barres empilées.
+  // Sans donnée de pièce (hub ancien, historique sans "r"), on retombe sur
+  // la série unique « Consommation ».
+  const pieceSeries = wiserPerPieceSeries(payload, wiserPeriod, items);
+  const series = pieceSeries || [{
+    key: "total",
+    label: "Consommation",
+    color: "var(--series-1)",
+    values,
+  }];
+
   // Les actionneurs Wiser exposent CurrentSummationDelivered : le fichier
   // energy.jsonl se remplit à chaque delta positif du compteur.
   const body = items.length
@@ -150,15 +223,12 @@ function paintWiserEnergy(payload) {
        </div>
        ${barChart({
          labels,
-         series: [{
-           key: "total",
-           label: "Consommation",
-           color: "var(--series-1)",
-           values,
-         }],
+         series,
+         stacked: Boolean(pieceSeries),
          unit: "kWh",
          ariaLabel: "Consommation électrique des actionneurs Wiser",
-       })}`
+       })}
+       ${chartLegend(series)}`
     : `<div class="empty" style="padding:18px 0">
          <span class="empty-icon">${icon("zap", 24)}</span>
          <strong>Aucune consommation enregistrée</strong>

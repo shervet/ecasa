@@ -4337,6 +4337,86 @@ class Handler(BaseHTTPRequestHandler):
                 }
                 for key, total in sorted(weekly.items())
             ]
+            # ------------------------------------------------------------------
+            # Ventilation par piece : le moteur ecrit le champ "r" (room_id
+            # Wiser) dans energy.jsonl (voir engine.py). On le rattache a la
+            # piece eCasa via le device 9000 + room_id, puis on agrege les
+            # deltas par piece et par periode.
+            #
+            # Les lignes ecrites avant cette correction n'ont pas de "r" :
+            # elles sont rattachees a l'unique piece Wiser configuree si le
+            # store n'en expose qu'une (cas d'une installation mono-piece),
+            # sinon elles restent dans un groupe "Non attribue".
+            room_to_device: dict[int, int] = {}
+            for stored in store.devices():
+                if stored.get("device_type") != "wiser":
+                    continue
+                wiser_room_id = stored.get("wiser_room_id")
+                if wiser_room_id is None:
+                    continue
+                room_to_device.setdefault(int(wiser_room_id), int(stored["device_id"]))
+
+            room_names: dict[int, str] = {}
+            for stored in store.devices():
+                if stored.get("device_type") != "wiser":
+                    continue
+                wiser_room_id = stored.get("wiser_room_id")
+                if wiser_room_id is None:
+                    continue
+                room_id = stored.get("room_id")
+                label = "Non attribue"
+                if room_id is not None:
+                    room = store.room(int(room_id))
+                    if room and room.get("name"):
+                        label = str(room["name"])
+                else:
+                    # Pas de piece eCasa associee : on retombe sur le nom du
+                    # device Wiser ("Salon (Wiser)").
+                    label = str(stored.get("name") or "Non attribue")
+                room_names.setdefault(int(wiser_room_id), label)
+
+            # Piece de repli pour les lignes sans "r" (historique anterieur).
+            fallback_label = None
+            if len(room_names) == 1:
+                fallback_label = next(iter(room_names.values()))
+
+            # Clef : piece -> periode -> kWh. Les valeurs internes sont des
+            # dictionnaires de totaux (clef de periode -> kWh) ; c'est
+            # defaultdict(float) au niveau « periode » qui fournit le zéro.
+            per_piece: dict[str, dict[str, dict[str, float]]] = defaultdict(
+                lambda: defaultdict(lambda: defaultdict(float))
+            )
+            try:
+                with open(energy_file, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            rec = _json.loads(line)
+                            day = date.fromisoformat(str(rec.get("t"))[:10])
+                            value = float(rec.get("e") or 0)
+                        except (ValueError, TypeError, _json.JSONDecodeError):
+                            continue
+                        if value <= 0:
+                            continue
+                        wiser_room_id = rec.get("r")
+                        label = None
+                        if wiser_room_id is not None:
+                            try:
+                                label = room_names.get(int(wiser_room_id))
+                            except (TypeError, ValueError):
+                                label = None
+                        if label is None:
+                            label = fallback_label or "Non attribue"
+                        iso = day.isocalendar()
+                        per_piece[label]["daily"][day.isoformat()] += value
+                        per_piece[label]["weekly"][f"{iso.year}-W{iso.week:02d}"] += value
+                        per_piece[label]["monthly"][f"{day.year:04d}-{day.month:02d}"] += value
+                        per_piece[label]["yearly"][f"{day.year:04d}"] += value
+            except OSError:
+                pass
+
             self._json(200, {
                 "daily": [
                     {"date": key, "total_kwh": _round(total)}
@@ -4350,6 +4430,31 @@ class Handler(BaseHTTPRequestHandler):
                 "yearly": [
                     {"year": key, "total_kwh": _round(total)}
                     for key, total in sorted(yearly.items())
+                ],
+                # Series par piece : une entree par piece, avec le detail de
+                # chaque periode (jour / semaine / mois / annee).
+                "per_piece": [
+                    {
+                        "label": label,
+                        "total_kwh": _round(sum(periods["daily"].values())),
+                        "daily": [
+                            {"date": key, "total_kwh": _round(total)}
+                            for key, total in sorted(periods["daily"].items())
+                        ],
+                        "weekly": [
+                            {"week": key, "total_kwh": _round(total)}
+                            for key, total in sorted(periods["weekly"].items())
+                        ],
+                        "monthly": [
+                            {"month": key, "total_kwh": _round(total)}
+                            for key, total in sorted(periods["monthly"].items())
+                        ],
+                        "yearly": [
+                            {"year": key, "total_kwh": _round(total)}
+                            for key, total in sorted(periods["yearly"].items())
+                        ],
+                    }
+                    for label, periods in sorted(per_piece.items())
                 ],
             })
             return

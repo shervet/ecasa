@@ -230,6 +230,9 @@ export function lineChart({
  * Barres groupées multi-séries (une série par année).
  * series: [{ key, label, color, values: (number|null)[] }]
  * outdoor (optionnel): { label, unit, values: (number|null)[] } — courbe température, axe droit.
+ * stacked (optionnel): true pour empiler les séries les unes sur les autres
+ *   dans chaque barre (consommation par pièce) au lieu de les disposer côte
+ *   à côte (comparaison par année).
  */
 export function barChart({
   labels = [],
@@ -239,6 +242,7 @@ export function barChart({
   maxLabels = 12,
   ariaLabel = "Graphique en barres",
   outdoor = null,
+  stacked = false,
 } = {}) {
   const visible = series.filter(
     (item) => Array.isArray(item.values) && item.values.length
@@ -263,7 +267,20 @@ export function barChart({
   const svgWidth = count > 20 ? Math.max(W, count * 22) : W;
   const innerW = svgWidth - M.left - right;
   const innerH = H - M.top - M.bottom;
-  const max = niceMax(Math.max(...all));
+  // En mode empilé, la hauteur de l'axe doit suivre le CUMUL des séries de
+  // chaque groupe : c'est la hauteur totale de la barre qui est comparée à
+  // la graduation, pas la valeur d'une seule tranche.
+  const scaleMax = stacked
+    ? Math.max(
+        ...Array.from({ length: count }, (_, index) =>
+          visible.reduce((sum, item) => {
+            const value = item.values[index];
+            return sum + (Number.isFinite(value) ? value : 0);
+          }, 0)
+        )
+      )
+    : Math.max(...all);
+  const max = niceMax(scaleMax);
   const groupW = innerW / count;
   const groupPad = Math.min(8, groupW * 0.16);
   const barGap = Math.min(3, groupW * 0.06);
@@ -280,10 +297,13 @@ export function barChart({
     });
   });
   const maxBarsPerGroup = Math.max(1, ...seriesByGroup.map((group) => group.length));
-  const barW = Math.max(
-    1,
-    (groupW - groupPad * 2 - barGap * (maxBarsPerGroup - 1)) / maxBarsPerGroup
-  );
+  // Empilé : une seule barre par groupe, partagée en tranches verticales.
+  const barW = stacked
+    ? Math.max(1, groupW - groupPad * 2)
+    : Math.max(
+        1,
+        (groupW - groupPad * 2 - barGap * (maxBarsPerGroup - 1)) / maxBarsPerGroup
+      );
   const y = (value) => M.top + innerH - (value / max) * innerH;
   // Palette dédiée aux séries : N, N-1 et N-2 restent nettement distinctes
   // (vert, orange, violet, bleu…), en clair comme en sombre.
@@ -310,17 +330,31 @@ export function barChart({
 grid += `<text x="${M.left - 8}" y="${Math.round(primaryFont * 0.8) + 2}" text-anchor="end" font-size="${primaryFont}" fill="var(--faint)">${unit}</text>`;
 
   let bars = "";
+  // Empilage : on parcourt les séries dans l'ordre et on cumule la base de
+  // chaque tranche, pour que les pièces s'empilent les unes sur les autres.
+  const stackBase = Array.from({ length: count }, () => 0);
   visible.forEach((item, seriesIndex) => {
     if (!item.color) item.color = palette[seriesIndex % palette.length];
     item.values.forEach((value, index) => {
       if (!Number.isFinite(value)) return;
+      const title = `${labels[index] ?? index} · ${item.label} : ${fmtNumber(value, 1)} ${unit}`;
+      if (stacked) {
+        const base = stackBase[index];
+        const top = base + value;
+        stackBase[index] = top;
+        const yTop = y(top);
+        const yBase = y(base);
+        const barH = Math.max(0, yBase - yTop);
+        const x = M.left + groupW * index + (groupW - barW) / 2;
+        bars += `<rect class="chart-bar" x="${x.toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="2" fill="${item.color}" data-index="${index}" data-label="${escapeHtml(labels[index] ?? index)}" data-series="${escapeHtml(item.label)}" data-value="${Number(value)}" role="img" aria-label="${escapeHtml(title)}"><title>${escapeHtml(title)}</title></rect>`;
+        return;
+      }
       const barH = Math.max(0, innerH - (y(value) - M.top));
       const siblings = seriesByGroup[index] || [];
       const position = Math.max(0, siblings.indexOf(seriesIndex));
       const totalWidth = siblings.length * barW + (siblings.length - 1) * barGap;
       const groupStart = M.left + groupW * index + (groupW - totalWidth) / 2;
       const x = groupStart + position * (barW + barGap);
-      const title = `${labels[index] ?? index} · ${item.label} : ${fmtNumber(value, 1)} ${unit}`;
       bars += `<rect class="chart-bar" x="${x.toFixed(1)}" y="${(M.top + innerH - barH).toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="2" fill="${item.color}" data-index="${index}" data-label="${escapeHtml(labels[index] ?? index)}" data-series="${escapeHtml(item.label)}" data-value="${Number(value)}" role="img" aria-label="${escapeHtml(title)}"><title>${escapeHtml(title)}</title></rect>`;
     });
   });
