@@ -3039,7 +3039,7 @@ def _room_actuator(store, room: dict):
         except (TypeError, ValueError):
             device = None
     if device is None:
-        for candidate in self.app.store.devices():
+        for candidate in store.devices():
             if int(candidate.get("room_id") or 0) == room_id:
                 device = candidate
                 break
@@ -4093,7 +4093,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(400, {"error": "Paramètre room_id manquant"})
                     return
                 device = next(
-                    (item for item in app.self.app.store.devices()
+                    (item for item in app.store.devices()
                      if int(item["device_id"]) == device_id),
                     None,
                 )
@@ -5809,7 +5809,7 @@ def main() -> None:
     if mock:
         # S'il y a déjà des appareils (migration), la simulation les reprend :
         # pas d'appareils fictifs qui viendraient polluer l'état réel.
-        client = MockAtlanticClient(self.app.store.devices())
+        client = MockAtlanticClient(store.devices())
         print("[mode] SIMULATION : aucun identifiant fourni, données fictives.")
     else:
         client = AtlanticClient(str(config["email"]), str(config["password"]))
@@ -5833,7 +5833,7 @@ def main() -> None:
     weather_service = WeatherService()
     engine = Engine(store, client, wiser_client=wiser_client, weather=weather_service, config_getter=load_config)
 
-    preexisting_devices = bool(self.app.store.devices())
+    preexisting_devices = bool(store.devices())
     try:
         engine.poll()
         engine.seed_demo(include_history=not preexisting_devices)

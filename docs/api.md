@@ -145,7 +145,7 @@ Le catalogue (libellés, champs, état) est exposé par `GET /api/meta` (clé
 | --- | --- | --- |
 | GET | `/api/stats?range=day|week\|month&date=…&room_id=…` | Statistiques thermiques par pièce. |
 | GET | `/api/stats/temperature?date=YYYY-MM-DD` | Température moyenne extérieure pour une date. |
-| GET | `/api/stats/memory?range=day\|week\|all` | Historique utilisation mémoire eCasa (RAM + RSS). |
+| GET | `/api/stats/memory?range=day\|week\|all\|days=N` | Historique utilisation mémoire eCasa (RAM + RSS). `days=N` (1 à 31) renvoie une fenêtre glissante de N jours se terminant maintenant. |
 | GET | `/api/stats/memory-realtime` | Courbe mémoire temps réel (60 dernières minutes). |
 | GET | `/api/weather` | Météo et température extérieure. |
 | GET | `/api/weather/search?q=…` | Recherche de ville. |
