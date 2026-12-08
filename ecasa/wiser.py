@@ -65,6 +65,21 @@ def _as_int(value):
         return None
 
 
+def _room_id(value):
+    """Extrait un identifiant de pièce Wiser d'une valeur de firmware.
+
+    Selon le firmware, la zone est exposée comme un entier (3), une
+    chaîne ("3") ou une référence objet (``{"id": 3, "name": "Hugo"}``).
+    On accepte les trois formes ; ``None`` si rien n'est exploitable.
+    """
+    if isinstance(value, dict):
+        for key in ("id", "Id", "ID", "roomId", "RoomId"):
+            if key in value:
+                return _as_int(value[key])
+        return None
+    return _as_int(value)
+
+
 def _require_int(value, label: str) -> int:
     """Convertit un identifiant Wiser en entier, sinon leve WiserError."""
     try:
@@ -314,10 +329,15 @@ class WiserClient:
         self.host = host.strip().rstrip("/")
         self.secret = secret.strip()
         self.timeout = timeout
-        # Tables de recoupement actionneur -> pièce, remplies par
-        # get_rooms() (le domain est lu à chaque poll).
+        # Mappage autoritatif actionneur -> pièce, extrait de Room.HeatingActuatorIds.
+        # Mis à jour par get_domain() et get_rooms() à chaque poll.
+        self._actuator_rooms: dict[int, int] = {}
+        # Recoupement Device -> pièce (fallback).
         self._device_rooms: dict[int, int] = {}
+        # Identifiants de pièces connus du hub (pour convention eCasa).
         self._room_ids: set[int] = set()
+        # Cache du domain complet (pour repli sur Device quand HeatingActuator 404).
+        self._last_domain: dict = {}
 
     def _url(self, path: str) -> str:
         base = self.host
@@ -360,7 +380,11 @@ class WiserClient:
 
     def get_domain(self) -> dict:
         """Lit l'état complet du système Wiser."""
-        return self._request("GET", "/data/domain/")
+        domain = self._request("GET", "/data/domain/")
+        # Mémoïsé : get_actuators() peut avoir besoin du domain complet
+        # (certains firmwares n'exposent pas la collection dédiée).
+        self._last_domain = domain if isinstance(domain, dict) else {}
+        return domain
 
     def get_actuators(self) -> list[dict]:
         """Retourne la liste des actionneurs de chauffage (HeatingActuator).
@@ -368,44 +392,85 @@ class WiserClient:
         Chaque entrée contient :
         - id: identifiant de l'actionneur
         - room_id: pièce Wiser de rattachement (None si le hub ne permet pas
-          de la déduire — voir les trois stratégies ci-dessous)
+          de la déduire — voir les stratégies ci-dessous)
         - output_type: type de sortie (ex. "FilPilote")
         - measured_temperature: température ambiante lue par l'actionneur (dixièmes de °C)
         - occupied_heating_set_point: consigne actuelle (dizaines de °C * 10)
         - current_summation_delivered: énergie cumulée délivrée (Wh)
         - instantaneous_demand: demande de puissance instantanée (W)
 
-        Le rattachement à une pièce est cherché dans l'ordre :
+        Le rattachement à une pièce est cherché dans l'ordre (3 niveaux) :
 
-        1. la pièce figure directement sur l'actionneur (``room``,
-           ``RoomId``…) selon le firmware ;
-        2. le recoupement ``Device`` -> pièce, quand le hub expose la
-           collection ``Device`` avec un actionneur et sa zone ;
-        3. la convention eCasa : le device d'une zone Wiser porte
-           l'identifiant ``9000 + room_id``, et l'actionneur d'une zone
-           porte le même identifiant que la zone (3 -> 9003). Ce repli
-           n'est appliqué que si l'identifiant correspond effectivement
-           à une zone connue du hub.
+        1. **AUTHORITATIF** : la collection ``Room`` expose ``HeatingActuatorIds``
+           (firmware 3.18.3+); on construit un mappage actuator -> room depuis ce
+           champ, c'est la source de vérité la plus fiable.
+        2. l'attribut direct sur l'actionneur (``room``, ``RoomId``, ``RoomStatId``)
+           selon le firmware ;
+        3. le recoupement ``Device`` -> pièce, quand le hub expose la collection
+           ``Device`` avec un actionneur et sa zone ;
+        4. la convention eCasa : le device d'une zone Wiser porte l'identifiant
+           ``9000 + room_id``, et l'actionneur d'une zone porte le même
+           identifiant que la zone (3 -> 9003). Ce repli n'est appliqué que si
+           l'identifiant correspond effectivement à une zone connue du hub.
+
+        Note : certains firmwares ne donnent pas d'endpoint dédié
+        ``/data/domain/HeatingActuator`` (404). On utilise alors les entrées
+        ``Device`` qui portent ``CurrentSummationDelivered`` et leur attribut
+        de zone (``room``/``RoomId``).
         """
-        data = self._request("GET", "/data/domain/HeatingActuator")
+        # 1. Essayer la collection dédiée HeatingActuator.
+        data = None
+        try:
+            data = self._request("GET", "/data/domain/HeatingActuator")
+        except WiserError:
+            # 404 ou autre erreur : on utilisera les Device (fallback ci-dessous).
+            data = None
+
+        # 2. Si HeatingActuator n'existe pas, dériver depuis Device.
+        if not isinstance(data, list):
+            # Fallback : on extrait les actionneurs depuis la collection Device
+            # qui possède CurrentSummationDelivered et un lien zone.
+            domain = getattr(self, "_last_domain", {}) or {}
+            data = []
+            for dev in domain.get("Device") or []:
+                if not isinstance(dev, dict):
+                    continue
+                # Un actionneur = Device avec CurrentSummationDelivered.
+                if dev.get("CurrentSummationDelivered") is not None:
+                    data.append(dev)
+
         if not isinstance(data, list):
             return []
+
         device_rooms = getattr(self, "_device_rooms", {}) or {}
+        actuator_rooms = getattr(self, "_actuator_rooms", {}) or {}
         known_rooms = set(getattr(self, "_room_ids", set()) or set())
+
         result: list[dict] = []
         for a in data:
             if not isinstance(a, dict):
                 continue
             aid = _as_int(a.get("id"))
-            # La pièce peut figer directement sur l'actionneur selon le
-            # firmware ; sinon on retombe sur le recoupement Device -> pièce.
-            room_id = _as_int(_first(a, "room", "Room", "RoomId", "roomId"))
+
+            # Résolution du room_id (3 niveaux de fallback).
+            room_id = None
+
+            # Niveau 1 : HeatingActuatorIds dans Room (source historique).
+            if room_id is None:
+                room_id = actuator_rooms.get(aid)
+
+            # Niveau 2 : attribut direct sur l'actionneur.
+            if room_id is None:
+                room_id = _room_id(_first(a, "room", "Room", "RoomId", "roomId"))
+
+            # Niveau 3 : recoupement Device -> pièce.
             if room_id is None:
                 room_id = device_rooms.get(aid)
+
+            # Niveau 4 : convention eCasa (id actionneur = id zone).
             if room_id is None and aid is not None and aid in known_rooms:
-                # Convention eCasa : l'actionneur d'une zone porte l'identifiant
-                # de la zone (le device eCasa vaut 9000 + room_id).
                 room_id = aid
+
             result.append(
                 {
                     "id": aid,
@@ -429,6 +494,32 @@ class WiserClient:
         if isinstance(devices, dict):
             devices = list(devices.values())
 
+        # -----------------------------------------------------------
+        # Construction du mappage autoritatif : HeatingActuatorIds -> room_id
+        # C'est la clé du bug : sur firmware 3.18.3+, le Hub expose
+        # directement sur chaque Room la liste de ses actuators.
+        # -----------------------------------------------------------
+        self._actuator_rooms = {}
+        for raw_room in raw_rooms:
+            if not isinstance(raw_room, dict):
+                continue
+            room_id = _as_int(raw_room.get("id"))
+            if room_id is None:
+                continue
+            # HeatingActuatorIds peut être une liste d'entiers ou un tableau
+            # d'objets {"id": 6, ...} selon le firmware.
+            aid_list = raw_room.get("HeatingActuatorIds") or []
+            if isinstance(aid_list, list):
+                for aid_val in aid_list:
+                    if isinstance(aid_val, int):
+                        aid = aid_val
+                    elif isinstance(aid_val, dict):
+                        aid = _as_int(_first(aid_val, "id", "Id", "ID"))
+                    else:
+                        aid = _as_int(aid_val)
+                    if aid is not None:
+                        self._actuator_rooms[aid] = room_id
+
         # Recoupement Device -> pièce : chaque entrée « Device » porte la
         # pièce à laquelle elle appartient. Les identifiants des collections
         # dédiées (HeatingActuator, RoomStat…) correspondent à ceux de
@@ -440,7 +531,7 @@ class WiserClient:
             if not isinstance(device, dict):
                 continue
             dev_id = _as_int(device.get("id"))
-            room = _as_int(_first(device, "room", "Room", "RoomId", "roomId"))
+            room = _room_id(_first(device, "room", "Room", "RoomId", "roomId"))
             if dev_id is not None and room is not None:
                 self._device_rooms[dev_id] = room
 
@@ -784,6 +875,21 @@ class MockWiserClient:
 
     def get_rooms(self) -> list[dict]:
         return list(self.rooms)
+
+    def get_actuators(self) -> list[dict]:
+        """Retourne des actionneurs factices avec un room_id cohérent pour les tests."""
+        actuators = []
+        for r in self.rooms:
+            actuators.append({
+                "id": r["id"],
+                "room_id": r["id"],
+                "output_type": None,
+                "measured_temperature": int(r["temp"] * 10) if r.get("temp") else None,
+                "occupied_heating_set_point": int(r["setpoint"] * 10) if r.get("setpoint") else None,
+                "current_summation_delivered": 12345,  # Valeur factice pour test
+                "instantaneous_demand": 0,
+            })
+        return actuators
 
     def get_schedule(self, room_id: int) -> dict | None:
         return resolve_room_schedule(self.get_domain(), int(room_id))
