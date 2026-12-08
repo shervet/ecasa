@@ -4343,17 +4343,31 @@ class Handler(BaseHTTPRequestHandler):
             # piece eCasa via le device 9000 + room_id, puis on agrege les
             # deltas par piece et par periode.
             #
-            # Les lignes ecrites avant cette correction n'ont pas de "r" :
-            # elles sont rattachees a l'unique piece Wiser configuree si le
-            # store n'en expose qu'une (cas d'une installation mono-piece),
-            # sinon elles restent dans un groupe "Non attribue".
-            room_to_device: dict[int, int] = {}
+            # Les lignes ecrites avant cette correction n'ont pas de "r". Leur
+            # identifiant "d" est un actionneur, PAS une piece : sur le Hub
+            # reel, l'actionneur 3 appartient a la piece 2 (Chambre) et
+            # l'actionneur 6 a la piece 3 (Chambre Hugo). On utilise donc le
+            # mappage actionneur -> piece fourni par le moteur (runtime) et
+            # persiste sur chaque appareil Wiser ("wiser_actuator_ids").
             room_names: dict[int, str] = {}
+            actuator_rooms: dict[int, int] = {}
+            engine_map = getattr(
+                getattr(self.app, "engine", None), "wiser_actuator_rooms", None
+            ) or {}
+            for actuator_id, wiser_room_id in engine_map.items():
+                try:
+                    actuator_rooms[int(actuator_id)] = int(wiser_room_id)
+                except (TypeError, ValueError):
+                    continue
             for stored in self.app.store.devices():
                 if stored.get("device_type") != "wiser":
                     continue
                 wiser_room_id = stored.get("wiser_room_id")
                 if wiser_room_id is None:
+                    continue
+                try:
+                    wiser_room_key = int(wiser_room_id)
+                except (TypeError, ValueError):
                     continue
                 room_id = stored.get("room_id")
                 label = "Non attribue"
@@ -4365,8 +4379,14 @@ class Handler(BaseHTTPRequestHandler):
                     # Pas de piece eCasa associee : on retombe sur le nom du
                     # device Wiser ("Salon (Wiser)").
                     label = str(stored.get("name") or "Non attribue")
-                room_to_device.setdefault(int(wiser_room_id), int(stored["device_id"]))
-                room_names.setdefault(int(wiser_room_id), label)
+                room_names.setdefault(wiser_room_key, label)
+                for actuator_id in stored.get("wiser_actuator_ids") or []:
+                    try:
+                        actuator_rooms.setdefault(
+                            int(actuator_id), wiser_room_key
+                        )
+                    except (TypeError, ValueError):
+                        continue
 
             # Piece de repli pour les lignes sans "r" (historique anterieur).
             fallback_label = None
@@ -4402,17 +4422,19 @@ class Handler(BaseHTTPRequestHandler):
                                 label = None
                         if label is None:
                             # Lignes ecrites avant l'ajout du champ "r" :
-                            # l'identifiant de l'actionneur suit la convention
-                            # eCasa (l'actionneur d'une zone porte l'identifiant
-                            # de la zone, le device eCasa vaut 9000 + room_id).
-                            # On ne l'applique que si cet identifiant
-                            # correspond a une zone Wiser configuree.
+                            # "d" est un actionneur, jamais un identifiant de
+                            # piece. On le traduit via le mappage actionneur ->
+                            # piece (ex. 3 -> Chambre, 6 -> Chambre Hugo).
                             actuator_id = rec.get("d")
                             if actuator_id is not None:
                                 try:
-                                    label = room_names.get(int(actuator_id))
+                                    mapped_room = actuator_rooms.get(
+                                        int(actuator_id)
+                                    )
                                 except (TypeError, ValueError):
-                                    label = None
+                                    mapped_room = None
+                                if mapped_room is not None:
+                                    label = room_names.get(mapped_room)
                         if label is None:
                             label = fallback_label or "Non attribue"
                         iso = day.isocalendar()

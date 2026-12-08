@@ -279,6 +279,10 @@ class Engine:
         self.state: dict[int, dict] = {}
         self.availability: dict[int, bool] = {}
         self.wiser_rooms: dict[int, dict] = {}
+        # Mappage autoritatif actionneur Wiser -> piece Wiser, reconstruit a
+        # chaque poll depuis Room.HeatingActuatorIds. Sert a ventiler les
+        # lignes d'energie historiques qui n'ont pas encore de champ "r".
+        self.wiser_actuator_rooms: dict[int, int] = {}
         # Suivi de consommation des actionneurs Wiser : valeur courante et
         # valeur précédente (Wh converti en kWh) pour calculer le delta.
         self.wiser_energy: dict[int, float] = {}
@@ -470,6 +474,15 @@ class Engine:
                             "device_type": "wiser",
                             "wiser_room_id": room_id,
                         })
+                    elif stored.get("wiser_room_id") != room_id:
+                        # Ancien appareil cree avant le mapping Wiser (valeur
+                        # par defaut 0) ou zone re-appairee : sans ce
+                        # rafraichissement, la ventilation par piece ne
+                        # retrouve jamais la piece eCasa.
+                        self.store.update_device(dev_id, {
+                            "device_type": "wiser",
+                            "wiser_room_id": room_id,
+                        })
 
                 with self._lock:
                     self.wiser_rooms = rooms_dict
@@ -498,6 +511,39 @@ class Engine:
         if self.wiser_client:
             try:
                 actuators = self.wiser_client.get_actuators()
+                # Mappage actionneur -> piece, reconstruit depuis le Hub. Il
+                # sert a ventiler les lignes energy.jsonl ecrites avant
+                # l'ajout du champ "r" (API /api/energy/history).
+                actuator_rooms: dict[int, int] = {}
+                for a in actuators:
+                    aid_val = a.get("id")
+                    room_val = a.get("room_id")
+                    if aid_val is None or room_val is None:
+                        continue
+                    try:
+                        actuator_rooms[int(aid_val)] = int(room_val)
+                    except (TypeError, ValueError):
+                        continue
+                self.wiser_actuator_rooms = actuator_rooms
+
+                # Version persistante : chaque appareil Wiser retient la liste
+                # de ses actionneurs, disponible des le demarrage meme si le
+                # Hub est momentanement injoignable.
+                by_room: dict[int, list[int]] = {}
+                for aid_val, room_val in actuator_rooms.items():
+                    by_room.setdefault(room_val, []).append(aid_val)
+                for stored in self.store.devices():
+                    if stored.get("device_type") != "wiser":
+                        continue
+                    try:
+                        stored_room = int(stored.get("wiser_room_id"))
+                    except (TypeError, ValueError):
+                        continue
+                    ids = sorted(by_room.get(stored_room, []))
+                    if list(stored.get("wiser_actuator_ids") or []) != ids:
+                        self.store.update_device(
+                            stored["device_id"], {"wiser_actuator_ids": ids}
+                        )
                 # Le fichier d'énergie vit dans le dossier d'historique du
                 # store (configurable) ; s'il est désactivé, on ne persiste
                 # rien mais on continue de suivre les deltas en mémoire.

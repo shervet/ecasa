@@ -229,6 +229,96 @@ class WebApiTests(_ApiTestBase):
         years = {row["year"]: row["total_kwh"] for row in payload["yearly"]}
         self.assertEqual(years["2026"], 8.0)
 
+    def _add_wiser_devices(self):
+        """Quatre zones Wiser, comme sur le Hub reel (1..4)."""
+        for wiser_room_id, name in (
+            (1, "Salon"),
+            (2, "Chambre"),
+            (3, "Chambre Hugo"),
+            (4, "Bureau"),
+        ):
+            room = next(
+                (item for item in self.store.rooms() if item["name"] == name),
+                None,
+            )
+            if room is None:
+                room = self.store.add_room(name)
+            device_id = 9000 + wiser_room_id
+            self.store.upsert_device(device_id, f"{name} (Wiser)")
+            self.store.update_device(
+                device_id,
+                {
+                    "device_type": "wiser",
+                    "wiser_room_id": wiser_room_id,
+                    "room_id": room["id"],
+                },
+            )
+
+    def _write_legacy_energy(self):
+        hist = Path(self.store.history_dir)
+        hist.mkdir(parents=True, exist_ok=True)
+        # Lignes historiques sans "r" : "d" est l'actionneur, pas la piece.
+        records = [
+            {"d": 1, "t": "2026-12-07T10:00", "e": 1.0},
+            {"d": 3, "t": "2026-12-07T10:05", "e": 2.0},
+            {"d": 6, "t": "2026-12-07T10:10", "e": 3.0},
+            {"d": 7, "t": "2026-12-07T10:15", "e": 4.0},
+            # "r" reste prioritaire quand il est present.
+            {"d": 6, "t": "2026-12-07T10:20", "e": 0.5, "r": 3},
+            # Actionneur inconnu : doit rester "Non attribue".
+            {"d": 99, "t": "2026-12-07T10:25", "e": 9.0},
+        ]
+        (hist / "energy.jsonl").write_text(
+            "\n".join(json.dumps(record) for record in records) + "\n",
+            encoding="utf-8",
+        )
+
+    def test_wiser_energy_history_attributes_legacy_actuators(self):
+        """Les anciennes lignes sans "r" passent par le mappage actionneur -> piece."""
+        self._add_wiser_devices()
+        # Mappage persiste par le moteur apres un poll.
+        for device_id, ids in (
+            (9001, [1]),
+            (9002, [3]),
+            (9003, [6]),
+            (9004, [7]),
+        ):
+            self.store.update_device(
+                device_id, {"wiser_actuator_ids": ids}
+            )
+        self._write_legacy_energy()
+
+        status, payload = self.call("GET", "/api/energy/history?period=year")
+        self.assertEqual(status, 200)
+        per_piece = {
+            row["label"]: row["total_kwh"] for row in payload["per_piece"]
+        }
+        self.assertEqual(
+            per_piece,
+            {
+                "Salon": 1.0,
+                "Chambre": 2.0,
+                "Chambre Hugo": 3.5,
+                "Bureau": 4.0,
+                "Non attribue": 9.0,
+            },
+        )
+
+    def test_wiser_energy_history_uses_runtime_actuator_map(self):
+        """Sans mappage persiste, la table runtime du moteur suffit."""
+        self._add_wiser_devices()
+        self.app.engine.wiser_actuator_rooms = {1: 1, 3: 2, 6: 3, 7: 4}
+        self._write_legacy_energy()
+
+        status, payload = self.call("GET", "/api/energy/history?period=year")
+        self.assertEqual(status, 200)
+        per_piece = {
+            row["label"]: row["total_kwh"] for row in payload["per_piece"]
+        }
+        self.assertEqual(per_piece["Chambre"], 2.0)
+        self.assertEqual(per_piece["Chambre Hugo"], 3.5)
+        self.assertEqual(per_piece["Non attribue"], 9.0)
+
     def test_link_endpoint_copies_then_detach_keeps_copy(self):
         status, payload = self.call(
             "PUT", "/api/model-links/1", {"model_id": self.model_id}

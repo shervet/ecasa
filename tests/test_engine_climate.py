@@ -860,6 +860,46 @@ class WiserHumidityTests(unittest.TestCase):
 
 
 
+class MockProbeWiserClient:
+    """Hub Wiser minimal pour tester la synchronisation des appareils."""
+
+    def get_rooms(self):
+        return [
+            {"id": 1, "name": "Salon"},
+            {"id": 2, "name": "Chambre"},
+        ]
+
+    def get_actuators(self):
+        return [
+            {"id": 1, "room_id": 1, "current_summation_delivered": 1000},
+            {"id": 3, "room_id": 2, "current_summation_delivered": 2000},
+        ]
+
+
+class EmptyAtlanticClient:
+    def get_setup(self):
+        return {"devices": []}
+
+
+class WiserDeviceSyncTests(unittest.TestCase):
+    """Le poll corrige un wiser_room_id obsolete et persiste les actionneurs."""
+
+    def test_poll_refreshes_stale_wiser_room_and_actuator_ids(self):
+        store = MemoryStore(None)
+        store.upsert_device(9002, "Chambre (Wiser)")
+        store.update_device(9002, {"device_type": "wiser", "wiser_room_id": 0})
+
+        engine = Engine(
+            store, EmptyAtlanticClient(), wiser_client=MockProbeWiserClient()
+        )
+        engine.poll()
+
+        device = store.device(9002)
+        self.assertEqual(device["wiser_room_id"], 2)
+        self.assertEqual(device["wiser_actuator_ids"], [3])
+        self.assertEqual(engine.wiser_actuator_rooms, {1: 1, 3: 2})
+
+
 class DelegatedNextChangeTests(unittest.TestCase):
     """BUG 1 : next_change ignorait les creneaux delegues.
 

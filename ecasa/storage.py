@@ -1057,7 +1057,7 @@ class MemoryStore:
             "name", "enabled", "cap_mode", "cap_setpoint", "cap_setpoint_cool",
             "cap_ambient", "cap_prog", "cap_fan", "cap_louver", "cap_swing",
             "position", "device_type",
-            "wiser_room_id", "temp_sensor_device_id", "room_id",
+            "wiser_room_id", "wiser_actuator_ids", "temp_sensor_device_id", "room_id",
             "temp_min", "temp_max", "frost_temp", "frost_mode",
         )
         with self._lock:
@@ -1117,6 +1117,13 @@ class MemoryStore:
                         raise ValueError("Température hors gel invalide") from err
                 elif key == "frost_mode":
                     device[key] = str(value).strip().lower()[:16]
+                elif key == "wiser_actuator_ids":
+                    if value in (None, ""):
+                        device[key] = []
+                    elif isinstance(value, (list, tuple, set)):
+                        device[key] = sorted({int(item) for item in value})
+                    else:
+                        device[key] = [int(value)]
                 else:
                     device[key] = int(value or 0)
             self.mark_structure()
