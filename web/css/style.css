@@ -152,6 +152,13 @@ html[data-theme-color="sunrise"] { --primary: #e67e22; }
 html[data-theme-color="forest"] { --primary: #27ae60; }
 html[data-theme-color="pink"] { --primary: #e91e63; }
 
+/* Thèmes personnalisés: version forte et douce de la couleur primaire */
+html[data-theme-color="slate"] { --primary-strong: #757b90; --primary-soft: #d0d4dd; }
+html[data-theme-color="ocean"] { --primary-strong: #6ba3d9; --primary-soft: #e3f0ff; }
+html[data-theme-color="sunrise"] { --primary-strong: #f09733; --primary-soft: #f5e3d0; }
+html[data-theme-color="forest"] { --primary-strong: #3db57f; --primary-soft: #dcefe3; }
+html[data-theme-color="pink"] { --primary-strong: #f05e7a; --primary-soft: #f7dfe5; }
+
 /* Widgets de tableau de bord configurables */
 .widget-config {
   display: grid;

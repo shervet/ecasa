@@ -60,11 +60,12 @@ import, energy stats, logs and backup. Runs on a Raspberry Pi next to the house.
   /api/rooms/{id}`. Legacy rooms with only one flag set display the toggle as on; the next
   change aligns both. Backend API still accepts the two flags separately (engine/tests rely on
   `preheat` alone).
-- 2026-12-06: Stats "Consommation chauffage (Wiser)" is now rendered only when the state exposes
-  `wiser_status.enabled` **and** a non-empty `wiser_status.energy_devices` (actuators returning
-  `CurrentSummationDelivered`). `Engine.poll()` ignores actuators without that counter (and
-  forgets a stale previous reading), so a counter appearing late cannot log a fake multi-kWh
-  spike. No Wiser configured → the card is absent entirely.
+- 2026-12-08: Fixed "Non attribué" in Wiser heating consumption graph. Root causes:
+  - **Legacy records** in `energy.jsonl` predate the `"r"` (room_id) field; the attribution logic used the actuator id `d` as a room id — wrong because actuator 3 → room 2, 6 → room 3.
+  - **Missing `wiser_room_id` refresh**: existing devices not updated when the Hub's room mapping changed.
+  - **No persistent actuator map**: the runtime `wiser_actuator_rooms` was lost on restart.
+  Fix: new `Engine.wiser_actuator_rooms` (runtime) + `Device["wiser_actuator_ids"]` (persistent) enable correct backfill of legacy records via actuator→room lookup. Tests added for legacy attribution (actuator `d` → room) and device sync on poll.
+- 2026-12-08: Fixed themed button hover colors. Added `--primary-strong` and `--primary-soft` values for each predefined theme color (slate, ocean, sunrise, forest, pink) so buttons maintain visual consistency on hover instead of using default dark theme colors.
 
 ## Known issues
 - Frisquet connector is **beta**: the cloud API is unofficial and was not validated against a
