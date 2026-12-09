@@ -418,7 +418,6 @@ function paint() {
   }
 
   const outsideValues = buckets.map((b) => b.outside);
-  const outsideCount = outsideValues.filter((value) => Number.isFinite(value)).length;
   const series = [
     { key: "ambient", label: "Ambiance", color: "var(--warm)", values: buckets.map((b) => b.ambient) },
     { key: "setpoint", label: "Consigne", color: "var(--primary)", values: buckets.map((b) => b.setpoint), dashed: true, step: true },
@@ -428,9 +427,6 @@ function paint() {
       color: "var(--cool)",
       values: outsideValues,
       area: false,
-      // Un point unique sur l'axe droit n'est pas trace par lineChart :
-      // on le dessine alors sur l'axe principal pour rester visible.
-      y2: outsideCount > 1,
     },
   ];
 
@@ -601,8 +597,8 @@ function attachChartTooltip() {
 
   const buckets = data.buckets;
   // Géométrie réelle du graphique : marges et largeur utile sont annoncées par
-  // lineChart() sur le SVG. Les recoder en dur ici décalait la bulle dès que
-  // l'axe droit (météo extérieure) élargit la marge de 14 à 42 px.
+  // lineChart() sur le SVG. Les recoder en dur ici décalait la bulle ; les
+  // valeurs lues sur le SVG restent valables même si la marge évolue.
   const chartWidth = Number(svg.dataset.chartWidth) || 760;
   const M_LEFT = svg.dataset.chartLeft !== undefined ? Number(svg.dataset.chartLeft) : 42;
   const innerW = svg.dataset.chartInnerw !== undefined
