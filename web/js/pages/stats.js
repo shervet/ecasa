@@ -423,7 +423,7 @@ function paint() {
     { key: "setpoint", label: "Consigne", color: "var(--primary)", values: buckets.map((b) => b.setpoint), dashed: true, step: true },
     {
       key: "outside",
-      label: "Température",
+      label: "Extérieur",
       color: "var(--cool)",
       values: outsideValues,
       area: false,
