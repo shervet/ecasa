@@ -517,7 +517,7 @@ def public_config(config: dict) -> dict:
         "raspberry": {
             **detect_raspberry(),
             "settings": raspberry_settings_view(config.get("raspberry") or {}),
-            "applied": raspberry_settings_view(config.get("raspberry") or {}),
+            "applied": read_raspberry_state(),
         },
     }
 
@@ -1126,59 +1126,593 @@ def raspberry_settings_view(stored: dict) -> dict:
     }
 
 
-def apply_raspberry_settings(settings: dict) -> list[str]:
-    """Apply Raspberry Pi hardware settings. Returns list of errors."""
-    errors = []
+def _is_root() -> bool:
+    """Vérifie si le processus tourne en tant que root."""
     try:
-        # HDMI : via vcgencmd sur Pi 4+
-        if settings.get("hdmi") is not None:
+        return os.geteuid() == 0
+    except AttributeError:
+        return os.name == "nt"  # Sur Windows, on suppose pas-root
+
+
+def _run_command(cmd: list[str], timeout: int = 5) -> tuple[int, str, str]:
+    """Exécute une commande et retourne (code_retour, stdout, stderr)."""
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout
+        )
+        return result.returncode, result.stdout or "", result.stderr or ""
+    except FileNotFoundError:
+        return 127, "", f"Commande introuvable : {cmd[0]}"
+    except subprocess.TimeoutExpired:
+        return 124, "", "timeout"
+    except Exception as err:  # noqa: BLE001
+        return 1, "", str(err)
+
+
+def _read_file(path: str) -> str | None:
+    """Lit le contenu d'un fichier, retourne None si inaccessible."""
+    try:
+        with open(path, "r") as f:
+            return f.read().strip()
+    except Exception:
+        return None
+
+
+def _write_file(path: str, value: str) -> bool:
+    """Écrit dans un fichier, retourne True si succès."""
+    try:
+        with open(path, "w") as f:
+            f.write(value)
+        return True
+    except Exception:
+        return False
+
+
+def _list_leds() -> list[str]:
+    """Liste les répertoires d'LED disponibles dans /sys/class/leds/."""
+    leds_path = "/sys/class/leds"
+    try:
+        items = os.listdir(leds_path)
+        return sorted([
+            item for item in items
+            if os.path.isdir(os.path.join(leds_path, item))
+        ])
+    except Exception:
+        return []
+
+
+def _detect_pi_model() -> str:
+    """Détecte le modèle Raspberry Pi (Pi 3, Pi 4, Pi 5, etc.)."""
+    # Essayer le device tree d'abord
+    model_raw = _read_file("/proc/device-tree/model")
+    if model_raw:
+        # Nettoyer les caractères null
+        model_clean = model_raw.rstrip("\x00")
+        if "Raspberry Pi" in model_clean or "BCM" in model_clean:
+            return model_clean
+    # Fallback via platform.machine() et device-type
+    machine = platform.machine().lower()
+    if machine in ("armv7l", "arm", "aarch64") or machine.startswith("arm"):
+        # Essayer de lire le factoty
+        rev_raw = _read_file("/proc/device-tree/soc/revision")
+        if rev_raw:
             try:
-                subprocess.run(
-                    ["vcgencmd", "display_power", str(int(settings["hdmi"]))],
-                    capture_output=True, timeout=5
-                )
-            except Exception as e:
-                errors.append(f"HDMI: {e}")
-        # Bluetooth : via systemctl
-        if settings.get("bluetooth") is not None:
-            try:
-                subprocess.run(
-                    ["systemctl", "disable" if not settings["bluetooth"] else "enable", "--now", "bluetooth.service"],
-                    capture_output=True, timeout=5
-                )
-            except Exception as e:
-                errors.append(f"Bluetooth: {e}")
-        # WiFi : rfkill si dispo
-        if settings.get("wifi") is not None:
-            try:
-                cmd = "block" if not settings["wifi"] else "unblock"
-                subprocess.run(
-                    ["rfkill", cmd, "wifi"],
-                    capture_output=True, timeout=5
-                )
-            except Exception as e:
-                errors.append(f"Wi-Fi: {e}")
-        # CPU frequency governor
-        if settings.get("cpu_freq"):
-            gov = str(settings["cpu_freq"])
-            try:
-                for cpu in os.listdir("/sys/devices/system/cpu/"):
-                    if cpu.startswith("cpu"):
-                        path = f"/sys/devices/system/cpu/{cpu}/cpufreq/scaling_governor"
-                        with open(path, "w") as f:
-                            f.write(gov)
-            except Exception as e:
-                errors.append(f"CPU freq: {e}")
-        # LED
-        if settings.get("led") is not None:
-            try:
-                with open("/sys/class/leds/led0/brightness", "w") as f:
-                    f.write(str(int(settings["led"])))
-            except Exception as e:
-                errors.append(f"LED: {e}")
+                rev = int(rev_raw, 16)
+                # Code produit pour Pi 3B+ = 0xa02080, Pi 4 = 0xa03111, etc.
+                model_code = (rev >> 4) & 0xfff
+                if model_code in (0xa02080, 0xa22082, 0xa32083):
+                    return "Raspberry Pi 3 Model B+ / 3 Model B"
+                if model_code in (0xa03111, 0xa03140, 0xb03111, 0xb03141):
+                    return "Raspberry Pi 4 Model B"
+                if model_code == 0xc03111:
+                    return "Raspberry Pi 5 Model B"
+            except (ValueError, TypeError):
+                pass
+        return f"Raspberry Pi ({machine})"
+    return ""
+
+
+def _has_vcgencmd_display_power() -> bool:
+    """Vérifie si vcgencmd display_power est supporté (Pi 4+)."""
+    code, _, _ = _run_command(["vcgencmd", "display_power"], timeout=3)
+    return code == 0
+
+
+def _apply_hdmi_power(enabled: bool) -> str:
+    """Applique la puissance HDMI. enabled=True = écran allumé.
+    
+    Retourne un message de statut ou d'erreur.
+    """
+    messages = []
+    pi_model = _detect_pi_model()
+    
+    # Sur Pi 3 et antérieurs, vcgencmd display_power n'existe pas
+    if not _has_vcgencmd_display_power():
+        # Utiliser le framebuffer : 1 = blanké (éteint), 0 = affiché (allumé)
+        fb_path = "/sys/class/graphics/fb0/blank"
+        
+        blank_value = "0" if enabled else "1"  # 0 = affiché, 1 = blanké
+        
+        if _write_file(fb_path, blank_value):
+            if enabled:
+                messages.append("HDMI allumé (framebuffer)")
+            else:
+                messages.append("HDMI éteint (framebuffer)")
+        else:
+            messages.append(f"HDMI: impossible d'écrire {fb_path}")
+        return "; ".join(messages)
+    
+    # Pi 4+ : utiliser vcgencmd display_power
+    # Sur Pi 4, on peut spécifier un display ID (0=HDMI0, 7=HDMI1)
+    power_value = "1" if enabled else "0"  # vcgencmd: 1=on, 0=off
+    
+    # Essayer avec l'argument vide (display par défaut)
+    code, out, err = _run_command(["vcgencmd", "display_power", power_value])
+    
+    # Vérifier que la commande a réussi (pas "unknown command")
+    if code == 0 and "unknown command" not in err.lower() and "unknown command" not in out.lower():
+        if enabled:
+            messages.append("HDMI allumé (vcgencmd)")
+        else:
+            messages.append("HDMI éteint (vcgencmd)")
+    else:
+        # Fallback sur le framebuffer si vcgencmd échoue
+        fb_path = "/sys/class/graphics/fb0/blank"
+        blank_value = "0" if enabled else "1"
+        if _write_file(fb_path, blank_value):
+            if enabled:
+                messages.append("HDMI allumé (fallback framebuffer)")
+            else:
+                messages.append("HDMI éteint (fallback framebuffer)")
+        else:
+            messages.append(f"HDMI: vcgencmd et framebuffer échoués")
+    
+    return "; ".join(messages)
+
+
+def _apply_wifi_block(enabled: bool) -> str:
+    """Applique le blocage WiFi. enabled=True = WiFi bloqué.
+    
+    Retourne un message de statut ou d'erreur.
+    """
+    messages = []
+    # enabled=True signifie "bloquer" (mode économie)
+    rfkill_path = "/sys/class/rfkill/rfkill0"
+    
+    # Vérifier si rfkill est disponible
+    if not os.path.exists(rfkill_path):
+        # Chercher quelque chose de similaire
+        try:
+            rfkill_entries = os.listdir("/sys/class/rfkill")
+            if rfkill_entries:
+                rfkill_path = f"/sys/class/rfkill/{rfkill_entries[0]}"
+            else:
+                # Essayer la commande rfkill
+                code, _, err = _run_command(["rfkill", "list", "wifi"])
+                if code != 0:
+                    messages.append("WiFi: rfkill non disponible")
+                    return "; ".join(messages)
+                
+                # Utiliser la commande rfkill
+                cmd = "block" if enabled else "unblock"
+                code, out, err = _run_command(["rfkill", cmd, "wifi"])
+                if code == 0:
+                    status = "bloqué" if enabled else "débloqué"
+                    messages.append(f"WiFi {status} (rfkill)")
+                else:
+                    messages.append(f"WiFi: rfkill a échoué (code {code})")
+                return "; ".join(messages)
+        except Exception as e:
+            messages.append(f"WiFi: erreur rfkill - {e}")
+            return "; ".join(messages)
+    
+    # Écrire dans le fichier de blocage
+    if enabled:
+        # blocked = 1
+        if _write_file(f"{rfkill_path}/block", "1"):
+            messages.append("WiFi bloqué")
+        else:
+            messages.append("WiFi: impossible de bloquer")
+    else:
+        # blocked = 0
+        if _write_file(f"{rfkill_path}/block", "0"):
+            messages.append("WiFi débloqué")
+        else:
+            messages.append("WiFi: impossible de débloquer")
+    
+    return "; ".join(messages)
+
+
+def _apply_bluetooth_power(enabled: bool) -> str:
+    """Applique l'alimentation Bluetooth. enabled=True = Bluetooth désactivé.
+    
+    Retourne un message de statut ou d'erreur.
+    """
+    messages = []
+    # enabled=True signifie "désactiver" (mode économie)
+    
+    # Essayer bluetooth.service d'abord (Pi OS Bookworm)
+    code, out, err = _run_command(
+        ["systemctl", "is-enabled", "bluetooth.service"], timeout=3
+    )
+    service_bt = "bluetooth.service" if code == 0 else None
+    
+    # Essayer hciuart.service (anciennes versions)
+    if not service_bt:
+        code2, _, _ = _run_command(["systemctl", "is-enabled", "hciuart.service"], timeout=3)
+        if code2 == 0:
+            service_bt = "hciuart.service"
+    
+    # Si pas de service trouvé
+    if not service_bt:
+        # Essayer rfkill bluetooth
+        code3, _, _ = _run_command(["rfkill", "list", "bluetooth"], timeout=3)
+        if code3 != 0:
+            messages.append("Bluetooth: service et rfkill non disponibles")
+            return "; ".join(messages)
+        
+        cmd = "block" if enabled else "unblock"
+        code4, _, err = _run_command(["rfkill", cmd, "bluetooth"])
+        if code4 == 0:
+            status = "bloqué" if enabled else "débloqué"
+            messages.append(f"Bluetooth {status} (rfkill)")
+        else:
+            messages.append(f"Bluetooth: rfkill a échoué")
+        return "; ".join(messages)
+    
+    # Contrôler le service
+    action = "disable" if enabled else "enable"
+    code, out, err = _run_command(
+        ["systemctl", action, "--now", service_bt], timeout=5
+    )
+    
+    # Vérifier l'état
+    code2, out2, _ = _run_command(
+        ["systemctl", "is-active", service_bt], timeout=3
+    )
+    
+    if enabled:
+        if code2 != 0:
+            messages.append(f"Bluetooth désactivé ({service_bt})")
+        else:
+            messages.append(f"Bluetooth: désactivation impossible")
+    else:
+        if code2 == 0:
+            messages.append(f"Bluetooth activé ({service_bt})")
+        else:
+            messages.append(f"Bluetooth: activation impossible")
+    
+    return "; ".join(messages)
+
+
+def _apply_led_power(enabled: bool) -> str:
+    """Applique l'alimentation des LED. enabled=True = LED éteintes.
+    
+    Retourne un message de statut ou d'erreur.
+    """
+    messages = []
+    # enabled=True signifie "éteindre les LED"
+    
+    pi_model = _detect_pi_model()
+    pi4_or_newer = "4" in pi_model or "5" in pi_model
+    
+    # Lister les LED disponibles et pilotables
+    leds = _list_leds()
+    
+    # Itérer sur TOUTES les entrées de /sys/class/leds/ pour les LED pilotables
+    for led_name in leds:
+        brightness_path = f"/sys/class/leds/{led_name}/brightness"
+        if _write_file(brightness_path, "0" if enabled else "1"):
+            if "PWR" in led_name or led_name == "led1":
+                if enabled:
+                    messages.append(f"LED PWR éteinte ({led_name})")
+                else:
+                    messages.append(f"LED PWR allumée ({led_name})")
+            elif "ACT" in led_name or led_name == "led0":
+                if enabled:
+                    messages.append(f"LED ACT éteinte")
+                else:
+                    messages.append(f"LED ACT allumée")
+        # Si l'écriture a échoué, ignorer silencieusement pour ce LED
+    
+    # Sur Pi 4/5, tenter vcgencmd set_power pour la LED PWR
+    if pi4_or_newer:
+        code, _, _ = _run_command(["vcgencmd", "set_power", "0" if enabled else "1"])
+        if code == 0:
+            led_status = "désactivée" if enabled else "activée"
+            if "PWR" not in " ".join(messages):
+                messages.append(f"LED PWR {led_status} (vcgencmd)")
+    
+    # Si aucune LED n'a été traitée
+    if not messages:
+        messages.append("LED: aucune interface /sys/class/leds/ disponible ou non pilotable")
+    
+    return "; ".join(messages)
+
+
+def _apply_cpu_governor(governor: str) -> str:
+    """Applique le governor CPU. Retourne un message de statut."""
+    messages = []
+    
+    try:
+        cpus = [d for d in os.listdir("/sys/devices/system/cpu/") if d.startswith("cpu")]
+    except Exception:
+        return "CPU: impossible de lister les cœurs"
+    
+    applied_count = 0
+    for cpu in cpus:
+        gov_path = f"/sys/devices/system/cpu/{cpu}/cpufreq/scaling_governor"
+        try:
+            with open(gov_path, "w") as f:
+                f.write(governor)
+            applied_count += 1
+        except FileNotFoundError:
+            # Cœur sans cpufreq, ignorer silencieusement
+            pass
+        except Exception as e:
+            messages.append(f"CPU {cpu}: {e}")
+    
+    if applied_count > 0 and not messages:
+        messages.append(f"Gouverneur CPU: {governor} ({applied_count} cœur(s))")
+    elif not messages:
+        messages.append("CPU: pas de cœur avec cpufreq disponible")
+    
+    return "; ".join(messages)
+
+
+def _persist_raspberry_service(settings: dict) -> tuple[bool, str]:
+    """Installe le service systemd pour persister les réglages au reboot.
+    
+    Retourne (succès, message).
+    """
+    SERVICE_NAME = "ecasa-raspberry-power.service"
+    SERVICE_PATH = "/etc/systemd/system/ecasa-raspberry-power.service"
+    
+    if not _is_root():
+        return False, "persistance impossible: droits insuffisants (sudo requis)"
+    
+    # Convertir les settings en JSON pour le passer en argument de ligne de commande
+    settings_json = json.dumps(settings)
+    service_script = f"""[Unit]
+Description=Application des réglages eCasa au démarrage
+After=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -c "import json; import ecasa.main; ecasa.main._apply_raspberry_startup_persistent(json.loads('{settings_json.replace("'", "\\x27")}'))"
+
+[Install]
+WantedBy=multi-user.target
+"""
+    
+    # Écrire le fichier de service
+    try:
+        with open(SERVICE_PATH, "w") as f:
+            f.write(service_script)
+    except PermissionError:
+        return False, "persistance impossible: accès refusé à /etc/systemd/system/"
     except Exception as e:
-        errors.append(f"Général: {e}")
+        return False, f"persistance impossible: {e}"
+    
+    # Reload systemd
+    code1, _, err1 = _run_command(["systemctl", "daemon-reload"], timeout=10)
+    if code1 != 0:
+        return False, f"systemctl daemon-reload échoué: {err1}"
+    
+    # Enable le service
+    code2, _, err2 = _run_command(["systemctl", "enable", SERVICE_NAME], timeout=10)
+    if code2 != 0:
+        return False, f"systemctl enable échoué: {err2}"
+    
+    # Enable rfkill pour le WiFi si besoin
+    if settings.get("wifi"):
+        rfkill_conf = "/etc/rfkill.conf"
+        try:
+            # Ajouter ou modifier la ligne rfkill block pour wlan
+            existing = ""
+            if os.path.exists(rfkill_conf):
+                with open(rfkill_conf, "r") as f:
+                    existing = f.read()
+            
+            lines = existing.split("\n")
+            wlan_line = "RFKILL_BLOCK wlan"
+            wlan_found = any("wlan" in line and "block" in line.lower() for line in lines)
+            
+            if not wlan_found:
+                try:
+                    with open(rfkill_conf, "a") as f:
+                        f.write(f"\n{wlan_line}\n")
+                except PermissionError:
+                    # Ignorer l'erreur rfkill - ce n'est pas critique
+                    pass
+        except Exception:
+            pass  # Ignorer les erreurs rfkill.conf
+    
+    return True, "service systemd installé et activé"
+
+
+def _apply_raspberry_startup_persistent(settings_json: str) -> None:
+    """Fonction appelée par le service systemd au démarrage.
+    
+    Le paramètre est une chaîne JSON qui sera parsée.
+    """
+    try:
+        settings = json.loads(settings_json)
+        apply_raspberry_settings(settings)
+    except json.JSONDecodeError as e:
+        print(f"[raspberry] JSON invalide au démarrage: {e}")
+
+
+def apply_raspberry_settings(settings: dict) -> list[str]:
+    """Applique les réglages matériels Raspberry Pi.
+    
+    La nouvelle sémantique est IMPÉRATIVE:
+    - True = "mode économie activé" = composant ÉTEINT
+    - False = composant allumé/actif
+    
+    Retourne une liste de messages (messages de succès ou erreurs utiles).
+    """
+    errors = []
+    
+    # Vérifier si on est sur un Pi
+    detection = detect_raspberry()
+    if not detection.get("available"):
+        errors.append("Raspberry Pi non détecté")
+        return errors
+    
+    # Vérifier les droits root pour certaines opérations
+    has_root = _is_root()
+    
+    # HDMI : True = éteint, False = allumé
+    if settings.get("hdmi") is not None:
+        # enabled = not settings["hdmi"] (car True = économie = éteint)
+        result = _apply_hdmi_power(not settings["hdmi"])
+        if "impossible" in result.lower() or "échoué" in result.lower():
+            errors.append(result)
+    
+    # WiFi : True = bloqué, False = débloqué
+    if settings.get("wifi") is not None:
+        if not has_root and settings.get("wifi"):
+            errors.append("WiFi: blocage requiert les droits root (sudo requis)")
+        else:
+            result = _apply_wifi_block(settings["wifi"])
+            if "impossible" in result.lower() or "échoué" in result.lower():
+                errors.append(result)
+            elif settings.get("wifi"):
+                # Ajouter persistance rfkill
+                pass  # La persistance sera gérée par le service
+    
+    # Bluetooth : True = désactivé, False = activé
+    if settings.get("bluetooth") is not None:
+        if not has_root and settings.get("bluetooth"):
+            errors.append("Bluetooth: désactivation requiert les droits root (sudo requis)")
+        else:
+            result = _apply_bluetooth_power(settings["bluetooth"])
+            if "impossible" in result.lower() or "échoué" in result.lower():
+                errors.append(result)
+    
+    # LED : True = éteintes, False = allumées
+    if settings.get("led") is not None:
+        if not has_root and settings.get("led"):
+            errors.append("LED: désactivation requiert les droits root (sudo requis)")
+        else:
+            result = _apply_led_power(settings["led"])
+            errors.append(result)  # Les LED donnent toujours un message util
+    
+    # CPU Governor : appliquer à tous les cœurs
+    if settings.get("cpu_freq"):
+        gov = str(settings["cpu_freq"])
+        if not has_root:
+            errors.append(f"Gouverneur CPU: modification requiert les droits root (sudo requis)")
+        else:
+            result = _apply_cpu_governor(gov)
+            errors.append(result)
+    
+    # Installer le service de persistance
+    if any(k in settings for k in ("hdmi", "wifi", "bluetooth", "led", "cpu_freq")):
+        success, msg = _persist_raspberry_service(settings)
+        if not success:
+            errors.append(msg)
+    
     return errors
+
+
+def read_raspberry_state() -> dict:
+    """Lit l'état RÉEL du hardware Raspberry Pi.
+    
+    Retourne un dict avec:
+    - hdmi: état HDMI (True=allumé, False=éteint)
+    - wifi: état WiFi (True=activé, False=bloqué)
+    - bluetooth: état Bluetooth (True=activé, False=désactivé)
+    - led_act: état LED ACT (True=allumée, False=éteinte)
+    - led_pwr: état LED PWR (None si non pilotable)
+    - cpu_freq: governor CPU actuel
+    """
+    state = {
+        "hdmi": None,
+        "wifi": None,
+        "bluetooth": None,
+        "led_act": None,
+        "led_pwr": None,
+        "cpu_freq": None,
+    }
+    
+    # HDMI : vcgencmd display_power ou framebuffer blank
+    if _has_vcgencmd_display_power():
+        code, out, _ = _run_command(["vcgencmd", "display_power"])
+        if code == 0 and out.strip():
+            try:
+                state["hdmi"] = int(out.strip()) == 1
+            except ValueError:
+                pass
+    else:
+        blank = _read_file("/sys/class/graphics/fb0/blank")
+        if blank is not None:
+            try:
+                # 0 = affiché (on), 1 = blanké (off)
+                state["hdmi"] = int(blank) == 0
+            except ValueError:
+                pass
+    
+    # WiFi : rfkill
+    rfkill_out = _read_file("/proc/net/rfkill")
+    if rfkill_out:
+        for line in rfkill_out.split("\n"):
+            if "wlan" in line.lower():
+                parts = line.split()
+                if len(parts) >= 4:
+                    try:
+                        state["wifi"] = parts[3].strip() == "0"  # 0 = activé
+                    except (ValueError, IndexError):
+                        pass
+                break
+    
+    # Si pas dans /proc, essayer rfkill command
+    if state["wifi"] is None:
+        code, out, _ = _run_command(["rfkill", "list", "wifi"])
+        if code == 0:
+            for line in out.split("\n"):
+                if "Soft blocked:" in line:
+                    try:
+                        blocked = "yes" in line.lower()
+                        state["wifi"] = not blocked
+                    except Exception:
+                        pass
+                    break
+    
+    # Bluetooth : systemctl is-active
+    for service in ["bluetooth.service", "hciuart.service"]:
+        code, out, _ = _run_command(["systemctl", "is-active", service])
+        if code == 0:
+            state["bluetooth"] = out.strip() == "active"
+            break
+    
+    # LED : lire brightness
+    led_dirs = _list_leds()
+    for led in led_dirs:
+        brightness_path = f"/sys/class/leds/{led}/brightness"
+        brightness = _read_file(brightness_path)
+        if brightness is not None:
+            try:
+                val = int(brightness)
+                if led == "led0" or "ACT" in led:
+                    state["led_act"] = val == 1
+                if led == "led1" or "PWR" in led:
+                    state["led_pwr"] = val == 1
+            except ValueError:
+                pass
+    
+    # CPU governor
+    gov_path = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
+    gov = _read_file(gov_path)
+    if gov:
+        state["cpu_freq"] = gov.lower()
+    
+    return state
 
 
 def validate_raspberry_values(body: dict, current: dict) -> tuple[dict, list[str]]:
@@ -5369,16 +5903,34 @@ class Handler(BaseHTTPRequestHandler):
 
         if method == "GET" and path == "/api/raspberry":
             # Détection Raspberry Pi : lecture du device-tree ou fallback
-            import subprocess
             detection = detect_raspberry()
             stored = dict(load_config().get("raspberry") or {})
-            applied = raspberry_settings_view(stored)
+            settings = raspberry_settings_view(stored)
+            # Lire l'état réel du hardware
+            applied = read_raspberry_state()
+            # Construire un état normalisé pour la réponse
+            applied_normalized = {
+                "hdmi": applied.get("hdmi"),
+                "wifi": applied.get("wifi"),
+                "bluetooth": applied.get("bluetooth"),
+                "led": applied.get("led_act"),  # LED ACT (verte) pilotable
+                "cpu_freq": applied.get("cpu_freq"),
+            }
+            # Collecter les erreurs / informations sur la LED PWR
+            applied_errors = []
+            if applied.get("led_pwr") is None:
+                applied_errors.append("LED PWR rouge non désactivable (câblée en dur)")
+            
             self._json(200, {
                 "ok": True,
                 "available": detection["available"],
                 "model": detection["model"],
-                "settings": applied,
-                "applied": applied,
+                "settings": settings,
+                "applied": applied_normalized,
+                "applied_detail": {
+                    "led_pwr": applied.get("led_pwr"),
+                    "errors": applied_errors,
+                },
                 "errors": list(stored.get("errors") or []),
             })
             return
@@ -5388,7 +5940,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 self._json(400, {"error": "Corps invalide"})
                 return
-            raw = body.get("raspberry", body)
+            raw = body.get("raspberry") or body.get("settings") or body
             rp_updated, rp_errors = validate_raspberry_values(raw, {})
             if rp_errors:
                 self._json(400, {
@@ -5405,13 +5957,28 @@ class Handler(BaseHTTPRequestHandler):
             # Application matérielle : best effort, jamais bloquant.
             apply_errors = apply_raspberry_settings(rp_updated)
             stored = dict(load_config(force=True).get("raspberry") or {})
-            applied = raspberry_settings_view(stored)
+            settings = raspberry_settings_view(stored)
+            applied = read_raspberry_state()
+            applied_normalized = {
+                "hdmi": applied.get("hdmi"),
+                "wifi": applied.get("wifi"),
+                "bluetooth": applied.get("bluetooth"),
+                "led": applied.get("led_act"),
+                "cpu_freq": applied.get("cpu_freq"),
+            }
+            applied_errors = []
+            if applied.get("led_pwr") is None:
+                applied_errors.append("LED PWR rouge non désactivable (câblée en dur)")
             self._json(200, {
                 "ok": True,
                 "available": detect_raspberry()["available"],
                 "model": detect_raspberry()["model"],
-                "settings": applied,
-                "applied": applied,
+                "settings": settings,
+                "applied": applied_normalized,
+                "applied_detail": {
+                    "led_pwr": applied.get("led_pwr"),
+                    "errors": applied_errors,
+                },
                 "errors": apply_errors,
             })
             return
