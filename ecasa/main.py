@@ -1102,11 +1102,17 @@ def detect_raspberry() -> dict:
             available = True
             model = model_raw
     except Exception:
-        # Fallback : architecture ARM
-        if platform.machine() in ("arm", "aarch64"):
+        # Fallback : architecture ARM (Pi 3 etc: armv7l, arm, aarch64)
+        if _is_raspberry_machine():
             available = True
             model = f"Raspberry Pi ({platform.machine()})"
     return {"available": available, "model": model}
+
+
+def _is_raspberry_machine() -> bool:
+    """Check if platform.machine() identifies a Raspberry Pi (armv7l, arm, aarch64)."""
+    machine = platform.machine().lower()
+    return machine in ("arm", "aarch64") or machine.startswith("arm")
 
 
 def raspberry_settings_view(stored: dict) -> dict:
