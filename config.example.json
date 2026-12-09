@@ -49,5 +49,19 @@
   "history_interval": 900,
   "history_days": 180,
   "cache_static": true,
-  "gzip_enabled": true
+  "gzip_enabled": true,
+
+  "raspberry": {
+    "available": false,
+    "model": "",
+    "settings": {
+      "hdmi": false,
+      "wifi": false,
+      "bluetooth": false,
+      "led": false,
+      "cpu_freq": "powersave"
+    },
+    "applied": {},
+    "errors": []
+  }
 }

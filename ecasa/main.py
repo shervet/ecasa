@@ -514,6 +514,11 @@ def public_config(config: dict) -> dict:
         "structural_delay": float(config.get("structural_delay", 3) or 3),
         "cache_static": bool(config.get("cache_static", True)),
         "gzip_enabled": bool(config.get("gzip_enabled", True)),
+        "raspberry": {
+            **detect_raspberry(),
+            "settings": raspberry_settings_view(config.get("raspberry") or {}),
+            "applied": raspberry_settings_view(config.get("raspberry") or {}),
+        },
     }
 
 
@@ -1074,7 +1079,133 @@ def _save_config_locked(body: dict) -> tuple[dict, bool]:
         )
     )
 
+    # --- Raspberry Pi settings (apply via separate API, no restart needed) ---
+    if "raspberry" in body:
+        rp_updated, rp_errors = validate_raspberry_values(body, current)
+        if rp_errors:
+            raise ValueError("; ".join(rp_errors))
+        updated["raspberry"] = raspberry_settings_view(rp_updated)
+
     return _write_config_locked(updated), restart
+
+
+def detect_raspberry() -> dict:
+    """Detect if running on a Raspberry Pi and return model info."""
+    available = False
+    model = ""
+    # Read device tree model (Pi 4/5)
+    try:
+        model_raw = subprocess.check_output(
+            ["cat", "/proc/device-tree/model"], stderr=subprocess.DEVNULL
+        ).decode("utf-8", errors="replace").rstrip("\x00")
+        if model_raw:
+            available = True
+            model = model_raw
+    except Exception:
+        # Fallback : architecture ARM
+        if platform.machine() in ("arm", "aarch64"):
+            available = True
+            model = f"Raspberry Pi ({platform.machine()})"
+    return {"available": available, "model": model}
+
+
+def raspberry_settings_view(stored: dict) -> dict:
+    """Normalize stored raspberry settings to view format."""
+    return {
+        "hdmi": bool(stored.get("hdmi", False)),
+        "wifi": bool(stored.get("wifi", False)),
+        "bluetooth": bool(stored.get("bluetooth", False)),
+        "led": bool(stored.get("led", False)),
+        "cpu_freq": str(stored.get("cpu_freq", "powersave")),
+    }
+
+
+def apply_raspberry_settings(settings: dict) -> list[str]:
+    """Apply Raspberry Pi hardware settings. Returns list of errors."""
+    errors = []
+    try:
+        # HDMI : via vcgencmd sur Pi 4+
+        if settings.get("hdmi") is not None:
+            try:
+                subprocess.run(
+                    ["vcgencmd", "display_power", str(int(settings["hdmi"]))],
+                    capture_output=True, timeout=5
+                )
+            except Exception as e:
+                errors.append(f"HDMI: {e}")
+        # Bluetooth : via systemctl
+        if settings.get("bluetooth") is not None:
+            try:
+                subprocess.run(
+                    ["systemctl", "disable" if not settings["bluetooth"] else "enable", "--now", "bluetooth.service"],
+                    capture_output=True, timeout=5
+                )
+            except Exception as e:
+                errors.append(f"Bluetooth: {e}")
+        # WiFi : rfkill si dispo
+        if settings.get("wifi") is not None:
+            try:
+                cmd = "block" if not settings["wifi"] else "unblock"
+                subprocess.run(
+                    ["rfkill", cmd, "wifi"],
+                    capture_output=True, timeout=5
+                )
+            except Exception as e:
+                errors.append(f"Wi-Fi: {e}")
+        # CPU frequency governor
+        if settings.get("cpu_freq"):
+            gov = str(settings["cpu_freq"])
+            try:
+                for cpu in os.listdir("/sys/devices/system/cpu/"):
+                    if cpu.startswith("cpu"):
+                        path = f"/sys/devices/system/cpu/{cpu}/cpufreq/scaling_governor"
+                        with open(path, "w") as f:
+                            f.write(gov)
+            except Exception as e:
+                errors.append(f"CPU freq: {e}")
+        # LED
+        if settings.get("led") is not None:
+            try:
+                with open("/sys/class/leds/led0/brightness", "w") as f:
+                    f.write(str(int(settings["led"])))
+            except Exception as e:
+                errors.append(f"LED: {e}")
+    except Exception as e:
+        errors.append(f"Général: {e}")
+    return errors
+
+
+def validate_raspberry_values(body: dict, current: dict) -> tuple[dict, list[str]]:
+    """Validate and merge Raspberry Pi settings. Returns (updated, errors).
+    
+    body peut être soit le dict complet {"raspberry": {...}}, soit le dict extrait
+    {hdmi, wifi, bluetooth, led, cpu_freq}.
+    """
+    errors = []
+    # Déterminer si c'est un dict complet ou extrait
+    raspberry = body.get("raspberry") if isinstance(body.get("raspberry"), dict) else body
+    
+    if not isinstance(raspberry, dict):
+        return current.get("raspberry", {}), errors
+
+    CPU_FREQUENCIES = ("performance", "powersave", "ondemand", "conservative", "schedutil")
+    updated = dict(raspberry)
+
+    for key in ("hdmi", "wifi", "bluetooth", "led"):
+        if key in raspberry:
+            if not isinstance(raspberry[key], bool):
+                errors.append(f"{key} doit être un booléen")
+            else:
+                updated[key] = raspberry[key]
+
+    if "cpu_freq" in raspberry:
+        cf = str(raspberry.get("cpu_freq") or "").strip()
+        if cf and cf not in CPU_FREQUENCIES:
+            errors.append(f"cpu_freq invalide : {cf}")
+        else:
+            updated["cpu_freq"] = cf
+
+    return updated, errors
 
 
 def merge_pronote_config(current: dict, body: dict) -> dict:
@@ -5205,6 +5336,80 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
 
+        if method == "GET" and path == "/api/discover":
+            setup = app.engine.client.get_setup()
+            devices = []
+            for device in setup.get("devices") or []:
+                caps = device.get("capabilities")
+                if isinstance(caps, list):
+                    ids = sorted(
+                        int(c["capabilityId"]) for c in caps
+                        if "capabilityId" in c
+                    )
+                elif isinstance(caps, dict):
+                    source = caps.get("values", caps)
+                    ids = sorted(int(k) for k in source if str(k).isdigit())
+                else:
+                    ids = []
+                devices.append({
+                    "deviceId": device.get("deviceId"),
+                    "name": device.get("customName") or device.get("name"),
+                    "modelId": device.get("modelId"),
+                    "productId": device.get("productId"),
+                    "capabilities": ids,
+                })
+            self._json(200, {"devices": devices})
+            return
+
+        if method == "GET" and path == "/api/raspberry":
+            # Détection Raspberry Pi : lecture du device-tree ou fallback
+            import subprocess
+            detection = detect_raspberry()
+            stored = dict(load_config().get("raspberry") or {})
+            applied = raspberry_settings_view(stored)
+            self._json(200, {
+                "ok": True,
+                "available": detection["available"],
+                "model": detection["model"],
+                "settings": applied,
+                "applied": applied,
+                "errors": list(stored.get("errors") or []),
+            })
+            return
+
+        if method == "PUT" and path == "/api/raspberry":
+            body = self._body()
+            if not isinstance(body, dict):
+                self._json(400, {"error": "Corps invalide"})
+                return
+            raw = body.get("raspberry", body)
+            rp_updated, rp_errors = validate_raspberry_values(raw, {})
+            if rp_errors:
+                self._json(400, {
+                    "error": "; ".join(rp_errors),
+                    "errors": rp_errors,
+                })
+                return
+            # Persistance : config.json (les réglages survivent au redémarrage).
+            try:
+                save_config({"raspberry": rp_updated})
+            except ValueError as err:
+                self._json(400, {"error": str(err)})
+                return
+            # Application matérielle : best effort, jamais bloquant.
+            apply_errors = apply_raspberry_settings(rp_updated)
+            stored = dict(load_config(force=True).get("raspberry") or {})
+            applied = raspberry_settings_view(stored)
+            self._json(200, {
+                "ok": True,
+                "available": detect_raspberry()["available"],
+                "model": detect_raspberry()["model"],
+                "settings": applied,
+                "applied": applied,
+                "errors": apply_errors,
+            })
+            return
+
         if method == "POST" and path == "/api/sync":
             app.engine.poll()
             app.engine.seed_demo()
@@ -5928,6 +6133,28 @@ def main() -> None:
     memory_sampler = MemorySampler()
     app.memory_sampler = memory_sampler
     memory_sampler.start()
+
+    # Réglages Raspberry Pi : on réapplique au démarrage les valeurs
+    # enregistrées dans config.json (HDMI, Wi-Fi, Bluetooth, LED, CPU).
+    # Best effort dans un thread : le démarrage ne doit jamais être bloqué.
+    def _apply_raspberry_startup() -> None:
+        try:
+            stored = dict(config.get("raspberry") or {})
+            if not stored:
+                return
+            errors = apply_raspberry_settings(stored)
+            if errors:
+                print("[raspberry] réapplication partielle : " + " ; ".join(errors))
+            else:
+                print("[raspberry] réglages réappliqués")
+        except Exception as err:  # noqa: BLE001 - le démarrage continue toujours
+            print(f"[raspberry] réapplication impossible : {err}")
+
+    threading.Thread(
+        target=_apply_raspberry_startup,
+        name="raspberry-startup",
+        daemon=True,
+    ).start()
 
     mdns_announcer = None
     if not bool(config.get("mock")):
