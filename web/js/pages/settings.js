@@ -263,6 +263,8 @@ export default {
     loadSchoolCalendar();
     await loadTailscale();
     await loadUpdate();
+    // Raspberry Pi : la détection du matériel est dynamique (API dédiée).
+    await loadRaspberry();
 
     // Lien profond depuis le Planning : #/settings/pronote ouvre la section.
     const parts = location.hash.replace(/^#\/?/, "").split("/");
@@ -1425,11 +1427,13 @@ function supportSection() {
  /* --------------------------------------------------------------- raspberry Pi settings */
 
 function raspberrySection() {
-  const cfg = () => store.config || {};
-  const r = cfg().raspberry_settings || {};
-  const available = cfg().raspberry_available || false;
-  const model = cfg().raspberry_model || "";
-  const errors = cfg().raspberry_errors || [];
+  // Source de vérité : l'API /api/raspberry (détection dynamique du matériel).
+  // Repli : la config publique exposée par /api/config.
+  const state = raspberryState || (store.config || {}).raspberry || {};
+  const r = state.settings || {};
+  const available = state.available === true;
+  const model = state.model || "";
+  const errors = state.errors || [];
 
   const cpuFreqOptions = [
     ["performance", "Performance (max)"],
@@ -1506,6 +1510,144 @@ function raspberrySection() {
         : `<p>Raspberry Pi non détecté — cette section n'a d'effet que sur un Raspberry Pi.</p>`}
     </div>
   </section>`;
+}
+
+/**
+ * Charge l'état Raspberry Pi (détection + réglages appliqués) et repeint
+ * la section. La détection est faite par le serveur : c'est la seule source
+ * de vérité (le matériel peut changer d'une instance à l'autre).
+ */
+async function loadRaspberry() {
+  try {
+    const payload = await get("/api/raspberry");
+    if (payload && payload.ok) {
+      raspberryState = {
+        available: payload.available === true,
+        model: payload.model || "",
+        settings: payload.settings || {},
+        applied: payload.applied || {},
+        errors: payload.errors || [],
+      };
+    }
+  } catch (err) {
+    // Serveur hors ligne : on garde l'état précédent (ou celui de la config).
+    console.warn("État Raspberry Pi indisponible", err);
+  }
+  paintRaspberry();
+}
+
+/** Repeint le corps de la section Raspberry Pi avec l'état courant. */
+function paintRaspberry() {
+  const host = root?.querySelector("#sec-raspberry .card-body");
+  if (!host) return;
+  const state = raspberryState || (store.config || {}).raspberry || {};
+  const available = state.available === true;
+  const model = state.model || "";
+  const r = state.settings || {};
+  const errors = state.errors || [];
+
+  const cpuFreqOptions = [
+    ["performance", "Performance (max)"],
+    ["powersave", "Économie d'énergie"],
+    ["ondemand", "Adaptatif (ondemand)"],
+    ["conservative", "Adaptatif doux"],
+    ["schedutil", "Adaptatif moderne"],
+  ];
+
+  if (!available) {
+    host.innerHTML = `<p>Raspberry Pi non détecté — cette section n'a d'effet que sur un Raspberry Pi.</p>`;
+    return;
+  }
+
+  const switchRow = (title, sub, key, checked) => `
+    <div class="settings-row" style="justify-content: space-between;">
+      <div class="sr-main">
+        <div class="sr-title">${title}</div>
+        <div class="sr-sub">${sub}</div>
+      </div>
+      <div class="sr-control">
+        <label class="switch" title="${sub}">
+          <input type="checkbox" data-key="${key}"${checked ? " checked" : ""}><span class="track"></span>
+        </label>
+      </div>
+    </div>`;
+
+  host.innerHTML = `
+    <details open>
+      <summary class="card-title summary-row" style="cursor:pointer">
+        ${model ? escapeHtml(model) : "Raspberry Pi"}
+      </summary>
+      <div style="margin-top:8px">
+        ${switchRow("Port HDMI", "Éteint la sortie HDMI pour économiser (le réveil rallume l'écran).", "hdmi", r.hdmi === true)}
+        ${switchRow("Wi-Fi", "Attention : couper le Wi-Fi peut déconnecter eCasa du réseau.", "wifi", r.wifi === true)}
+        ${switchRow("Bluetooth", "Désactive le service Bluetooth du Raspberry.", "bluetooth", r.bluetooth === true)}
+        ${switchRow("LED d'activité", "Éteint les LED du boîtier.", "led", r.led === true)}
+        <div class="settings-row" style="justify-content: space-between;">
+          <div class="sr-main">
+            <div class="sr-title">Fréquence CPU</div>
+            <div class="sr-sub">Gouverneur appliqué aux cœurs CPU.</div>
+          </div>
+          <div class="sr-control">
+            <select data-key="cpu_freq" style="width:min(200px,62vw)">
+              ${cpuFreqOptions.map(([val, label]) => `<option value="${val}"${val === (r.cpu_freq || "powersave") ? " selected" : ""}>${label}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+      </div>
+      <div style="margin-top:12px; padding-top:12px; border-top:1px solid var(--line);">
+        <button class="btn" type="button" data-raspberry-apply>${icon("zap", 16)} Enregistrer et appliquer</button>
+        <p class="hint" id="raspberry-result" style="margin-top:8px;">${errors.length ? escapeHtml(errors.join(" · ")) : ""}</p>
+      </div>
+    </details>`;
+
+  // Le bouton est repeint : on rebranche son gestionnaire.
+  bindRaspberryApply();
+}
+
+/** Branche le bouton « Enregistrer et appliquer » de la section Raspberry Pi. */
+function bindRaspberryApply() {
+  const button = root?.querySelector("[data-raspberry-apply]");
+  if (!button || button.dataset.bound === "1") return;
+  button.dataset.bound = "1";
+  button.addEventListener("click", async () => {
+    const container = root.querySelector("#sec-raspberry");
+    if (!container) return;
+    const body = {};
+    container.querySelectorAll("[data-key]").forEach((node) => {
+      const key = node.dataset.key;
+      if (node.type === "checkbox") {
+        body[key] = node.checked;
+        return;
+      }
+      if (key === "cpu_freq") body[key] = node.value;
+    });
+    const result = container.querySelector("#raspberry-result");
+    button.disabled = true;
+    try {
+      const payload = await put("/api/raspberry", { settings: body });
+      const applied = payload?.applied || {};
+      if (payload?.ok) {
+        if (result) result.textContent = "Réglages enregistrés et appliqués.";
+        if (raspberryState) {
+          raspberryState.settings = applied;
+          raspberryState.applied = applied;
+          raspberryState.errors = payload.errors || [];
+        }
+        toast("Réglages Raspberry Pi appliqués.");
+      } else {
+        const detail = Array.isArray(payload?.errors) && payload.errors.length
+          ? payload.errors.join(" · ")
+          : (payload?.error || "Erreur inconnue");
+        if (result) result.textContent = "Échec : " + detail;
+        toastError("Échec de l'application des réglages Raspberry Pi.");
+      }
+    } catch (err) {
+      if (result) result.textContent = "Échec : " + (err?.message || "serveur injoignable");
+      toastError("Échec de l'application des réglages Raspberry Pi.");
+    } finally {
+      button.disabled = false;
+    }
+  });
 }
 
 /* --------------------------------------------------------------- liaisons */
@@ -2040,65 +2182,6 @@ root.querySelector("#tsInstall")?.addEventListener("click", () => {
         b.classList.toggle("is-active", b === button);
       });
     });
-  });
-
-  // Raspberry Pi : application des réglages (Wi-Fi, HDMI, Bluetooth, LED, CPU).
-  root.querySelector("[data-raspberry-apply]")?.addEventListener("click", async () => {
-    const container = root.querySelector("#sec-raspberry");
-    if (!container) return;
-    const body = {};
-    container.querySelectorAll("[data-key]").forEach((node) => {
-      const key = node.dataset.key;
-      if (node.type === "checkbox") {
-        body[key] = node.checked;
-        return;
-      }
-      if (key === "cpu_freq") body[key] = node.value;
-    });
-    const result = container.querySelector("#raspberry-result");
-    const button = container.querySelector("[data-raspberry-apply]");
-    if (button) button.disabled = true;
-    try {
-      const payload = await put("/api/raspberry", { settings: body });
-      const applied = payload?.applied || {};
-      if (payload?.ok) {
-        if (result) result.textContent = "Réglages enregistrés et appliqués.";
-        if (applied.hdmi !== undefined) {
-          const node = container.querySelector('[data-key="hdmi"]');
-          if (node) node.checked = Boolean(applied.hdmi);
-        }
-        if (applied.wifi !== undefined) {
-          const node = container.querySelector('[data-key="wifi"]');
-          if (node) node.checked = Boolean(applied.wifi);
-        }
-        if (applied.bluetooth !== undefined) {
-          const node = container.querySelector('[data-key="bluetooth"]');
-          if (node) node.checked = Boolean(applied.bluetooth);
-        }
-        if (applied.led !== undefined) {
-          const node = container.querySelector('[data-key="led"]');
-          if (node) node.checked = Boolean(applied.led);
-        }
-        if (applied.cpu_freq) {
-          const node = container.querySelector('[data-key="cpu_freq"]');
-          if (node) node.value = applied.cpu_freq;
-        }
-        // L'état persisté est renvoyé par /api/config : on le rafraîchit.
-        await refreshConfig({ silent: true });
-        toast("Réglages Raspberry Pi appliqués.");
-      } else {
-        const detail = Array.isArray(payload?.errors) && payload.errors.length
-          ? payload.errors.join(" · ")
-          : (payload?.error || "Erreur inconnue");
-        if (result) result.textContent = "Échec : " + detail;
-        toastError("Échec de l'application des réglages Raspberry Pi.");
-      }
-    } catch (err) {
-      if (result) result.textContent = "Échec : " + (err?.message || "serveur injoignable");
-      toastError("Échec de l'application des réglages Raspberry Pi.");
-    } finally {
-      if (button) button.disabled = false;
-    }
   });
 }
 
