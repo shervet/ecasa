@@ -378,6 +378,8 @@ export function formatDateForLabel(ts) {
   if (!date) return "—";
   const day = date.getDate();
   const month = date.toLocaleString("fr-FR", { month: "short" });
-  const weekday = weekdayShort(date.getDay());
+  // date.getDay(): 0=Dim, 1=Lun, 2=Mar, 3=Mer, 4=Jeu, 5=Ven, 6=Sam
+  // WEEKDAYS_SHORT: 0=lun, 1=mar, 2=mer, 3=jeu, 4=ven, 5=sam, 6=dim
+  const weekday = WEEKDAYS_SHORT[(date.getDay() + 6) % 7];
   return `${weekday} ${day} ${month}`;
 }
