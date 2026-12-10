@@ -160,13 +160,13 @@ function cardSystem(system, cpu) {
   const load = Array.isArray(cpu?.load) ? cpu.load : [];
   const temp = Array.isArray(cpu?.temp) ? cpu.temp : [];
   const series = [
-    { key: "load", label: "Charge CPU (%)", color: "var(--primary)", values: load, area: true },
+    { key: "load", label: "Charge CPU (%)", color: "var(--ok)", values: load, area: true },
     { key: "temp", label: "Température (°C)", color: "var(--warm)", values: temp, y2: true },
   ];
   return cardShell(
     "gauge",
     "Système",
-    `Uptime hôte ${system.uptime != null ? uptime(system.uptime) : "—"}`,
+    `Uptime hôte ${system.uptime != null ? uptime(system.uptime) : "—"} · CPU et température relevées toutes les 60 s`,
     "",
     `<div style="margin-bottom:12px">
       ${lineChart({ series, labels: ts.map((t) => fmtTime(t)), height: 220, unit: "%", unit2: "°C" })}
@@ -196,7 +196,7 @@ function cardMemory(memory) {
     return cardShell(
       "server",
       "Mémoire eCasa",
-      "Données mémoire sur 7 derniers jours",
+      "Relevé mémoire toutes les 60 s",
       "",
       `<p class="hint">Données de mémoire indisponibles</p>`
     );
@@ -204,7 +204,7 @@ function cardMemory(memory) {
   return cardShell(
     "server",
     "Mémoire eCasa",
-    "Évolution sur 7 derniers jours",
+    "Relevé toutes les 60 s · 1 h d'historique",
     "",
     memoryChartBody(memory, 420),
     " data-open-memory"
@@ -224,8 +224,8 @@ function memorySeries(memory) {
 
   const last = filtered.length > 0 ? filtered[filtered.length - 1] : {};
   const series = [
-    { key: "rss", label: "eCasa (Mo)", color: "var(--warm)", values: filtered.map((s) => s.rss_mb) },
-    { key: "used", label: "RAM système (Mo)", color: "var(--primary)", values: filtered.map((s) => s.used_mb) },
+    { key: "rss", label: "eCasa (Mo)", color: "var(--cool)", values: filtered.map((s) => s.rss_mb) },
+    { key: "used", label: "RAM système (Mo)", color: "var(--series-1)", values: filtered.map((s) => s.used_mb) },
   ];
   return { samples: filtered, last, series };
 }
