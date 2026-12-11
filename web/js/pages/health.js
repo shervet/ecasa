@@ -60,14 +60,15 @@ async function load() {
   try {
     const health = await get("/api/system/health");
     if (id !== requestId) return;
-    // Métriques CPU (60 points) et Tailscale sont facultatives : un échec
-    // sur l'un d'eux ne doit pas masquer le reste de la page.
-    const [state, tailscale] = await Promise.all([
+    // Métriques CPU (60 points), mémoire eCasa, et Tailscale sont facultatives :
+    // un échec sur l'un d'eux ne doit pas masquer le reste de la page.
+    const [state, tailscale, memory] = await Promise.all([
       get("/api/state").catch(() => null),
       get("/api/tailscale/status").catch(() => null),
+      get("/api/stats/memory-realtime").catch(() => null),
     ]);
     if (id !== requestId) return;
-    paint(health, state?.cpu, tailscale);
+    paint(health, state?.cpu, tailscale, health.network, memory);
   } catch (err) {
     if (id !== requestId) return;
     host.innerHTML = `<div class="card card-pad">
@@ -78,7 +79,7 @@ async function load() {
   }
 }
 
-function paint(health, cpu, tailscale) {
+function paint(health, cpu, tailscale, network, memory) {
   const host = root?.querySelector("#healthContent");
   if (!host || !health) return;
 
@@ -94,26 +95,32 @@ function paint(health, cpu, tailscale) {
   const update = health.update || {};
 
   host.innerHTML = `
-    ${cardApp(app)}
+    ${cardApp(app, network)}
     ${cardSystem(system, cpu)}
+    ${cardMemory(memory)}
     ${cardPower(power)}
     ${cardServices(engine, pronote, atlantic)}
     ${cardStorage(storage)}
     ${cardUpdate(update)}
     ${tailscale ? cardTailscale(tailscale) : ""}
   `;
+
+  // Clic sur la carte mémoire → ouvre le modal avec le graphique en grand.
+  host.querySelector("[data-open-memory]")?.addEventListener("click", () => {
+    if (memory) openMemoryModal(memory);
+  });
 }
 
-function kpi(iconName, label, value, sub = "") {
+function kpi(iconName, label, value, sub = "", cls = "") {
   return `<div class="kpi">
     <div class="k-label">${icon(iconName, 14)} ${escapeHtml(label)}</div>
-    <div class="k-value">${escapeHtml(value)}</div>
+    <div class="k-value ${cls}">${escapeHtml(value)}</div>
     ${sub ? `<div class="k-sub">${escapeHtml(sub)}</div>` : ""}
   </div>`;
 }
 
-function cardShell(iconName, title, sub, pill, body) {
-  return `<div class="card mt-2">
+function cardShell(iconName, title, sub, pill, body, attributes = "") {
+  return `<div class="card mt-2"${attributes}>
     <div class="card-head">
       <div>
         <div class="card-title">${icon(iconName, 18)} ${escapeHtml(title)}</div>
@@ -125,8 +132,10 @@ function cardShell(iconName, title, sub, pill, body) {
   </div>`;
 }
 
-function cardApp(app) {
+function cardApp(app, network) {
   const mock = Boolean(app.mock);
+  const urls = Array.isArray(network?.urls) ? network.urls : [];
+  const lan = urls[0] || "—";
   return cardShell(
     "server",
     "Application",
@@ -137,6 +146,7 @@ function cardApp(app) {
       ${kpi("history", "Uptime", app.uptime != null ? uptime(app.uptime) : "—", `${fmtNumber(app.uptime ?? 0)} s`)}
       ${kpi("clock", "Démarrée à", fmtDateTime(app.started_at))}
       ${kpi("server", "PID", app.pid ?? "—")}
+      ${kpi("wifi", "Adresse LAN", lan, "", "url")}
     </div>`
   );
 }
@@ -148,16 +158,16 @@ function cardSystem(system, cpu) {
   const load = Array.isArray(cpu?.load) ? cpu.load : [];
   const temp = Array.isArray(cpu?.temp) ? cpu.temp : [];
   const series = [
-    { key: "load", label: "Charge CPU (%)", color: "var(--primary)", values: load, area: true },
+    { key: "load", label: "Charge CPU (%)", color: "var(--ok)", values: load, area: true },
     { key: "temp", label: "Température (°C)", color: "var(--warm)", values: temp, y2: true },
   ];
   return cardShell(
     "gauge",
     "Système",
-    `Uptime hôte ${system.uptime != null ? uptime(system.uptime) : "—"}`,
+    `Uptime hôte ${system.uptime != null ? uptime(system.uptime) : "—"} · CPU et température relevées toutes les 60 s`,
     "",
     `<div style="margin-bottom:12px">
-      ${lineChart({ series, labels: ts.map((t) => fmtTime(t, true)), height: 220, unit: "%" })}
+      ${lineChart({ series, labels: ts.map((t) => fmtTime(t)), height: 220, unit: "%", unit2: "°C" })}
       ${chartLegend(series)}
     </div>
     <div class="kpi-grid">
@@ -179,6 +189,99 @@ function cardSystem(system, cpu) {
   );
 }
 
+function cardMemory(memory) {
+  if (!memory) {
+    return cardShell(
+      "server",
+      "Mémoire eCasa",
+      "Relevé mémoire toutes les 60 s",
+      "",
+      `<p class="hint">Données de mémoire indisponibles</p>`
+    );
+  }
+  return cardShell(
+    "server",
+    "Mémoire eCasa",
+    "Relevé toutes les 60 s · 1 h d'historique",
+    "",
+    memoryChartBody(memory, 420),
+    " data-open-memory"
+  );
+}
+
+function memorySeries(memory) {
+  const samples = memory.samples || [];
+
+  // Filtrer les 7 derniers jours (l'API renvoie 60 points = 60 minutes = 1 heure, mais on garde 7 jours max)
+  const now = new Date();
+  const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const filtered = samples.filter((s) => {
+    const ts = new Date(s.ts);
+    return ts >= sevenDaysAgo;
+  });
+
+  const last = filtered.length > 0 ? filtered[filtered.length - 1] : {};
+  const series = [
+    { key: "rss", label: "eCasa (Mo)", color: "var(--cool)", values: filtered.map((s) => s.rss_mb) },
+    { key: "used", label: "RAM système (Mo)", color: "var(--series-1)", values: filtered.map((s) => s.used_mb) },
+  ];
+  return { samples: filtered, last, series };
+}
+
+function memoryChartBody(memory, height) {
+  const { samples, last, series } = memorySeries(memory);
+  // Axe X adaptatif : sur une fenêtre courte (≤ 24 h) on affiche l'heure
+  // (HH:MM), sinon la date et l'heure — évite de répéter la même date sur
+  // les 60 points d'une heure, comme dans les statistiques.
+  const spanMs = samples.length > 1
+    ? new Date(samples[samples.length - 1].ts).getTime() - new Date(samples[0].ts).getTime()
+    : 0;
+  const label = (ts) => (spanMs > 0 && spanMs <= 24 * 60 * 60 * 1000 ? fmtTime(ts) : fmtDateTime(ts));
+  return `<div style="margin-top:12px">
+      ${lineChart({ series, labels: samples.map((s) => label(s.ts)), height, unit: "Mo" })}
+      ${chartLegend(series)}
+    </div>
+    <div class="kpi-grid mt-2">
+      ${kpi("server", "eCasa (actuelle)", last.rss_mb != null ? `${last.rss_mb} Mo` : "—")}
+      ${kpi("memory", "RAM système (utilisée)", last.used_mb != null ? `${last.used_mb} Mo` : "—")}
+      ${kpi("history", "Relevés", samples.length)}
+    </div>`;
+}
+
+function openMemoryModal(memory) {
+  const overlay = document.createElement("div");
+  overlay.className = "modal-overlay";
+  overlay.innerHTML = `
+    <div class="modal" role="dialog" aria-modal="true" aria-label="Mémoire eCasa">
+      <header class="modal-head">
+        <div>
+          <h2 class="modal-title">Mémoire eCasa</h2>
+          <p class="modal-sub">Relevé horaire depuis le démarrage</p>
+        </div>
+        <button class="modal-close" type="button" data-modal-close aria-label="Fermer">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </header>
+      <div class="modal-body">
+        ${memoryChartBody(memory, 640)}
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  const close = () => {
+    document.removeEventListener("keydown", onKey);
+    overlay.remove();
+  };
+  const onKey = (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+    }
+  };
+  overlay.querySelector("[data-modal-close]")?.addEventListener("click", close);
+  document.addEventListener("keydown", onKey);
+}
+
 function cardPower(power) {
   if (!power.supported) {
     return cardShell(
@@ -191,18 +294,20 @@ function cardPower(power) {
   }
   const incidents = Array.isArray(power.incidents) ? power.incidents : [];
   const alert = Boolean(power.undervoltage_history);
+  const hint = alert
+    ? `<p class="hint is-bad">Historique de sous-tension détecté : vérifie l'alimentation (chargeur/câble) du serveur.</p>`
+    : "";
+  const incidentsHtml = incidents.length
+    ? `<ul class="hint mt-1">${incidents.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`
+    : `<p class="hint is-ok">${alert ? "Aucun incident actif, mais un historique existe." : "Aucun incident signalé."}</p>`;
   return cardShell(
     "zap",
     "Alimentation",
     `Lecture brute : ${power.raw ?? "—"}`,
     `<span class="pill ${power.ok && !alert ? "pill-ok" : "pill-warn"}">${power.ok && !alert ? "Normal" : "Attention"}</span>`,
-    `${alert ? `<p class="hint is-bad">Historique de sous-tension détecté : vérifie l'alimentation (chargeur/câble) du serveur.</p>` : ""}
-    ${incidents.length
-      ? `<ul class="hint mt-1">${incidents.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`
-      : `<p class="hint is-ok">${alert ? "Aucun incident actif, mais un historique existe." : "Aucun incident signalé."}</p>`}`
+    `${hint}${incidentsHtml}`
   );
 }
-
 function cardServices(engine, pronote, atlantic) {
   const running = Boolean(engine.running);
   const expires = atlantic.expires_in_secondes;
@@ -268,7 +373,7 @@ function cardTailscale(ts) {
     `<span class="pill ${ts.running ? "pill-ok" : "pill-ghost"}">${escapeHtml(stateLabel)}</span>`,
     `<div class="kpi-grid">
       ${kpi("wifi", "Adresse", ts.ip || "—", ts.dns_name ? String(ts.dns_name) : "")}
-      ${kpi("link", "URL", url || "—")}
+      ${kpi("link", "URL", url || "—", "", "url-value")}
       ${kpi("shield", "Serve HTTPS", ts.https_ready ? "prêt" : ts.serve_active ? "actif" : "inactif", ts.hostname ? `hôte ${ts.hostname}` : "")}
       ${kpi("info", "État", stateLabel, ts.enabled === false ? "désactivé dans la configuration" : "")}
     </div>`

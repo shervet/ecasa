@@ -52,7 +52,6 @@ let weeks = {};
 let tailscale = null;
 let updateInfo = null;
 let pronoteResults = null;
-let raspberryState = null;
 
 /* --------------------------------------------------------------- helpers */
 
@@ -204,7 +203,6 @@ export default {
       /* Clim fusionné dans Appareils : plus de section séparée. */
       ["server", "Serveur"],
       ["energy", "Électricité"],
-      ["raspberry", "Raspberry Pi"],
       ["support", "Soutenir"],
     ];
 
@@ -245,13 +243,7 @@ export default {
           ${devicesSection()}
           ${serverSection()}
           ${energySection()}
-           ${raspberrySection()}
            ${supportSection()}
-            <div class="card-head">
-              <div class="card-title">${icon("server", 18)} Raspberry Pi</div>
-            </div>
-            <div class="card-body"></div>
-          </section>
           <p class="hint">
             eCasa ${escapeHtml(store.system?.app?.version || "")} · les secrets ne sont jamais renvoyés à l'interface.
           </p>
@@ -268,8 +260,6 @@ export default {
     loadSchoolCalendar();
     await loadTailscale();
     await loadUpdate();
-    // Raspberry Pi : la détection du matériel est dynamique (API dédiée).
-    await loadRaspberry();
 
     // Lien profond depuis le Planning : #/settings/pronote ouvre la section.
     const parts = location.hash.replace(/^#\/?/, "").split("/");
@@ -1182,6 +1172,41 @@ function energySection() {
   );
 }
 
+function storageSection() {
+  const c = cfg();
+  return section(
+    "storage",
+    "Stockage basse consommation",
+    "database",
+    `<div class="hint">eCasa garde tout en mémoire et n'écrit sur la carte SD que par lots. C'est ce qui protège la carte du Raspberry Pi.</div>
+    ${textRow("Fichier d'état", "state_file", c.state_file, { sub: "Snapshot JSON complet, réécrit au plus toutes les quelques secondes." })}
+    ${textRow("Dossier d'historique", "history_dir", c.history_dir, { sub: "Fichiers mensuels append-only, une ligne par heure." })}
+    <div class="form-grid">
+      <label class="field">
+        <span class="label">Intervalle d'écriture <span class="opt">secondes</span></span>
+        <input class="input" data-key="history_interval" data-number type="number" min="60" max="86400" step="60" value="${escapeHtml(c.history_interval ?? 900)}">
+      </label>
+      <label class="field">
+        <span class="label">Conservation <span class="opt">jours</span></span>
+        <input class="input" data-key="history_days" data-number type="number" min="7" max="3650" step="1" value="${escapeHtml(c.history_days ?? 180)}">
+      </label>
+      <label class="field">
+        <span class="label">Délai snapshot <span class="opt">secondes</span></span>
+        <input class="input" data-key="structural_delay" data-number type="number" min="1" max="600" step="1" value="${escapeHtml(c.structural_delay ?? 3)}">
+      </label>
+    </div>
+    ${row("Cache des fichiers web", "Les pages sont chargées en RAM au démarrage. Zéro lecture disque par requête.", toggle("cache_static", c.cache_static !== false))}
+    ${row("Compression gzip", "Réduit la taille des réponses réseau.", toggle("gzip_enabled", c.gzip_enabled !== false))}
+    <div class="card card-pad" style="background:var(--surface-2);box-shadow:none">
+      <div class="row-between" style="margin-bottom:8px">
+        <strong style="font-size:13px">Activité disque</strong>
+        <button class="btn btn-sm" type="button" id="storageFlush">${icon("save", 14)} Forcer l'écriture</button>
+      </div>
+      <div id="storageInfo" class="stack"></div>
+    </div>`
+  );
+}
+
 function serverSection() {
   const c = cfg();
   const urls = Array.isArray(c.network_urls) ? c.network_urls : [];
@@ -1256,6 +1281,10 @@ function serverSection() {
     <details class="stack sub-section" style="margin-top:18px">
       <summary class="card-title summary-row" style="cursor:pointer">${icon("sliders", 16)} Moteur de planning</summary>
       <div style="margin-top:8px">${engineSection()}</div>
+    </details>
+    <details class="stack sub-section" style="margin-top:18px">
+      <summary class="card-title summary-row" style="cursor:pointer">${icon("database", 16)} Stockage basse consommation</summary>
+      <div style="margin-top:8px">${storageSection()}</div>
     </details>
     <details class="stack sub-section" style="margin-top:18px">
       <summary class="card-title summary-row" style="cursor:pointer">${icon("shield", 16)} Tailscale</summary>
@@ -1363,16 +1392,6 @@ function updateSection() {
   );
 }
 
-/** Retourne le squelette HTML de la section Raspberry Pi (peint ensuite par paintRaspberry). */
-function raspberrySection() {
-  return `<section class="settings-section card" id="sec-raspberry">
-    <div class="card-head">
-      <div class="card-title">${icon("server", 18)} Raspberry Pi</div>
-    </div>
-    <div class="card-body"></div>
-  </section>`;
-}
-
 function supportSection() {
   const donate = String(SITE.donateUrl || "").trim();
   const link = (url, iconName, label) =>
@@ -1400,196 +1419,6 @@ function supportSection() {
   );
 }
 
- /* --------------------------------------------------------------- raspberry Pi settings */
-
-/**
- * Charge l'état Raspberry Pi (détection + réglages appliqués) et repeint
- * la section. La détection est faite par le serveur : c'est la seule source
- * de vérité (le matériel peut changer d'une instance à l'autre).
- */
-async function loadRaspberry() {
-  try {
-    const payload = await get("/api/raspberry");
-    if (payload && payload.ok) {
-      raspberryState = {
-        available: payload.available === true,
-        model: payload.model || "",
-        settings: payload.settings || {},
-        applied: payload.applied || {},
-        errors: payload.errors || [],
-      };
-    }
-  } catch (err) {
-    // Serveur hors ligne : on garde l'état précédent (ou celui de la config).
-    console.warn("État Raspberry Pi indisponible", err);
-  }
-  paintRaspberry();
-}
-
-/** Repeint le corps de la section Raspberry Pi avec l'état courant. */
-function paintRaspberry() {
-  const host = root?.querySelector("#sec-raspberry .card-body");
-  if (!host) return;
-  const state = raspberryState || (store.config || {}).raspberry || {};
-  const available = state.available === true;
-  const model = state.model || "";
-  const r = state.settings || {};
-  const a = state.applied || {};
-  const errors = state.errors || [];
-
-  const cpuFreqOptions = [
-    ["performance", "Performance (maximum)"],
-    ["powersave", "Économie d'énergie"],
-    ["ondemand", "À la demande (ondemand)"],
-    ["conservative", "Progressif (conservative)"],
-    ["schedutil", "Planificateur (schedutil)"],
-  ];
-
-  const labelOf = {
-    hdmi: "Éteindre la sortie HDMI",
-    wifi: "Éteindre le Wi-Fi",
-    bluetooth: "Éteindre le Bluetooth",
-    led: "Éteindre les LED d'activité",
-  };
-  const subOf = {
-    hdmi: "Éteint l'écran HDMI pour économiser. Le réveil le rallume.",
-    wifi: "Coupe l'accès réseau sans fil. Attention : eCasa devient inaccessible à distance.",
-    bluetooth: "Arrête et désactive le service Bluetooth.",
-    led: "Éteint les LED du boîtier (certaines LED d'alimentation ne sont pas désactivables par logiciel).",
-  };
-  const nameOf = { hdmi: "HDMI", wifi: "Wi-Fi", bluetooth: "Bluetooth", led: "LED" };
-  // true = "mode économie" activé = composant éteint (règle backend).
-  const isOff = (key) => r[key] === true;
-  const actuallyOff = (key) => a[key] === true;
-  // Le réglage configuré diffère de l'état mesuré sur la machine.
-  const pending = (key) => {
-    if (!(key in r)) return false;
-    if (key === "cpu_freq") return String(r.cpu_freq) !== String(a.cpu_freq);
-    return Boolean(r[key]) !== Boolean(a[key]);
-  };
-
-  const statePill = (key) => {
-    const off = actuallyOff(key);
-    return `<span class="pill ${off ? "pill-warn" : "pill-ok"}" title="État mesuré sur la machine">${off ? "COUPÉ" : "ACTIF"}: ${escapeHtml(nameOf[key])}</span>`;
-  };
-  const cpuPill = () => {
-    const value = a.cpu_freq || "—";
-    return `<span class="pill pill-accent" title="Fréquence CPU mesurée sur la machine">CPU : ${escapeHtml(value)}</span>`;
-  };
-  const pendingPill = () =>
-    `<span class="pill pill-warn" title="Le réglage configuré diffère de l'état constaté sur la machine.">En attente</span>`;
-
-  const switchRow = (key) => `
-    <div class="settings-row" style="justify-content: space-between;">
-      <div class="sr-main">
-        <div class="sr-title">${labelOf[key]}</div>
-        <div class="sr-sub">${subOf[key]}</div>
-      </div>
-      <div class="sr-control">
-        <label class="switch" aria-label="${labelOf[key]}" title="${subOf[key]}">
-          <input type="checkbox" data-key="${key}"${isOff(key) ? " checked" : ""}><span class="track"></span>
-        </label>
-        ${statePill(key)}${pending(key) ? pendingPill() : ""}
-      </div>
-    </div>`;
-
-  if (!available) {
-    host.innerHTML = `
-      <p>Raspberry Pi non détecté sur cette instance.</p>
-      <p class="hint">Cette section n'a d'effet que sur un Raspberry Pi. La détection du matériel est faite par le serveur et dépend du modèle hôte.</p>
-      ${errors.length ? `<p class="hint is-bad" id="raspberry-result">${escapeHtml(errors.join(" · "))}</p>` : ""}`;
-    return;
-  }
-
-  host.innerHTML = `
-    <details open>
-      <summary class="card-title summary-row" style="cursor:pointer">
-        ${icon("server", 16)} ${model ? escapeHtml(model) : "Raspberry Pi"}
-      </summary>
-      <div style="margin-top:8px">
-        ${switchRow("hdmi")}
-        ${switchRow("wifi")}
-        ${switchRow("bluetooth")}
-        ${switchRow("led")}
-        <div class="settings-row" style="justify-content: space-between;">
-          <div class="sr-main">
-            <div class="sr-title">Fréquence CPU</div>
-            <div class="sr-sub">Gouverneur appliqué aux cœurs CPU.</div>
-          </div>
-          <div class="sr-control">
-            <select data-key="cpu_freq" style="width:min(200px,62vw)">
-              ${cpuFreqOptions
-                .map(
-                  ([val, label]) =>
-                    `<option value="${val}"${val === (r.cpu_freq || "powersave") ? " selected" : ""}>${escapeHtml(label)}</option>`
-                )
-                .join("")}
-            </select>
-            ${cpuPill()}${pending("cpu_freq") ? pendingPill() : ""}
-          </div>
-        </div>
-      </div>
-      <div style="margin-top:12px; padding-top:12px; border-top:1px solid var(--line);">
-        <button class="btn" type="button" data-raspberry-apply>${icon("zap", 16)} Enregistrer et appliquer</button>
-        <p class="hint${errors.length ? " is-bad" : ""}" id="raspberry-result" style="margin-top:8px;">${errors.length ? escapeHtml(errors.join(" · ")) : ""}</p>
-      </div>
-    </details>`;
-
-  // Le bouton est repeint : on rebranche son gestionnaire.
-  bindRaspberryApply();
-}
-
-/** Branche le bouton « Enregistrer et appliquer » de la section Raspberry Pi. */
-function bindRaspberryApply() {
-  const button = root?.querySelector("[data-raspberry-apply]");
-  if (!button || button.dataset.bound === "1") return;
-  button.dataset.bound = "1";
-  button.addEventListener("click", async () => {
-    const container = root.querySelector("#sec-raspberry");
-    if (!container) return;
-    const body = {};
-    container.querySelectorAll("[data-key]").forEach((node) => {
-      const key = node.dataset.key;
-      if (node.type === "checkbox") {
-        body[key] = node.checked;
-        return;
-      }
-      if (key === "cpu_freq") body[key] = node.value;
-    });
-    const result = container.querySelector("#raspberry-result");
-    button.disabled = true;
-    if (result) result.textContent = "Application en cours…";
-    try {
-      const payload = await put("/api/raspberry", { settings: body });
-      const applied = payload?.applied || {};
-      if (payload?.ok) {
-        if (raspberryState) {
-          raspberryState.settings = applied;
-          raspberryState.applied = applied;
-          raspberryState.errors = payload.errors || [];
-        }
-        // paintRaspberry() recrée le DOM et (re)branche le bouton via bindRaspberryApply().
-        paintRaspberry();
-        const newResult = root?.querySelector("#sec-raspberry #raspberry-result");
-        if (newResult) newResult.textContent = "Réglages enregistrés et appliqués.";
-        toast("Réglages Raspberry Pi appliqués.");
-      } else {
-        const detail = Array.isArray(payload?.errors) && payload.errors.length
-          ? payload.errors.join(" · ")
-          : (payload?.error || "Erreur inconnue");
-        if (result) result.textContent = "Échec : " + detail;
-        toastError("Échec de l'application des réglages Raspberry Pi.");
-      }
-    } catch (err) {
-      if (result) result.textContent = "Échec : " + (err?.message || "serveur injoignable");
-      toastError("Échec de l'application des réglages Raspberry Pi.");
-    } finally {
-      // Ne jamais laisser le bouton bloqué (s'il a été remplacé par paintRaspberry(),
-      // la nouvelle instance n'est jamais disabled ; l'ancien est détaché du DOM).
-      button.disabled = false;
-    }
-  });
-}
 
 /* --------------------------------------------------------------- liaisons */
 
@@ -2010,6 +1839,21 @@ function bind() {
     if (event.key === "Enter") {
       event.preventDefault();
       searchWeatherCity();
+    }
+  });
+
+  root.querySelector("#storageFlush")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await post("/api/storage/flush");
+      await refreshSystem({ silent: true });
+      renderStorage();
+      toast("État écrit sur le disque.");
+    } catch (err) {
+      toastError(err);
+    } finally {
+      button.disabled = false;
     }
   });
 
