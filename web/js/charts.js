@@ -555,25 +555,33 @@ export function attachBarTooltip(wrap, { unit = "", table = null } = {}) {
   }
 
   function tooltipTable(rows) {
+    // En-tête et colonnes configurables (rétrocompatible : par défaut le
+    // format « Année / Conso / Variation » du graphique électrique).
+    const showVariation = table?.showVariation !== false;
+    const head = Array.isArray(table?.head) && table.head.length
+      ? table.head
+      : ["Année", "Conso", "Variation"];
     const body = rows
       .map((row) => {
         const value =
           row.value === null || row.value === undefined
             ? "—"
             : `${fmtNumber(Number(row.value), 1)} ${unit}`.trim();
+        const cells = `<td><span class="chart-tooltip-dot" style="background:${row.color || "var(--primary)"}"></span>${escapeHtml(row.label)}</td>
+          <td class="num">${escapeHtml(value)}</td>`;
+        if (!showVariation) return `<tr>${cells}</tr>`;
         const variation =
           row.variation === null || row.variation === undefined
             ? "—"
             : `${Number(row.variation) > 0 ? "+" : ""}${fmtNumber(Number(row.variation), 1)} %`;
-        return `<tr>
-          <td><span class="chart-tooltip-dot" style="background:${row.color || "var(--primary)"}"></span>${escapeHtml(row.label)}</td>
-          <td class="num">${escapeHtml(value)}</td>
-          <td class="num">${escapeHtml(variation)}</td>
-        </tr>`;
+        return `<tr>${cells}<td class="num">${escapeHtml(variation)}</td></tr>`;
       })
       .join("");
+    const header = showVariation
+      ? `<tr><th>${escapeHtml(head[0] ?? "Année")}</th><th class="num">${escapeHtml(head[1] ?? "Conso")}</th><th class="num">${escapeHtml(head[2] ?? "Variation")}</th></tr>`
+      : `<tr><th>${escapeHtml(head[0] ?? "Année")}</th><th class="num">${escapeHtml(head[1] ?? "Conso")}</th></tr>`;
     return `<table class="chart-tooltip-table">
-      <thead><tr><th>Année</th><th class="num">Conso</th><th class="num">Variation</th></tr></thead>
+      <thead>${header}</thead>
       <tbody>${body}</tbody>
     </table>`;
   }

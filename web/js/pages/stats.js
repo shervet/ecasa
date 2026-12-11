@@ -215,6 +215,33 @@ function paintWiserEnergy(payload) {
     values,
   }];
 
+  // Tableau de la période cliquée : consommation par pièce + total, à la
+  // manière du graphique électrique (une ligne par année). Utile seulement
+  // quand la ventilation par pièce est disponible.
+  const wiserTable = pieceSeries
+    ? {
+        labels,
+        head: ["Pièce", "Conso"],
+        showVariation: false,
+        rows: items.map((item, index) => {
+          const rows = pieceSeries
+            .map((s) => {
+              const value = Number(s.values?.[index]);
+              return Number.isFinite(value) && value > 0
+                ? { label: s.label, value, color: s.color }
+                : null;
+            })
+            .filter(Boolean);
+          rows.push({
+            label: "Total",
+            value: Number(item.total_kwh) || 0,
+            color: "var(--primary)",
+          });
+          return rows;
+        }),
+      }
+    : null;
+
   // Les actionneurs Wiser exposent CurrentSummationDelivered : le fichier
   // energy.jsonl se remplit à chaque delta positif du compteur.
   const body = items.length
@@ -244,9 +271,10 @@ function paintWiserEnergy(payload) {
   </div>`;
 
   // Bulle de consommation au survol / appui sur les barres, comme le
-  // graphique de consommation électrique.
+  // graphique de consommation électrique : au clic, le tableau détaille la
+  // consommation par pièce et le total de la période.
   const barWrap = host.querySelector(".chart-wrap");
-  if (barWrap && items.length) attachBarTooltip(barWrap, { unit: "kWh" });
+  if (barWrap && items.length) attachBarTooltip(barWrap, { unit: "kWh", table: wiserTable });
 
   host.querySelectorAll("[data-wiser-period]").forEach((button) => {
     button.addEventListener("click", () => {
