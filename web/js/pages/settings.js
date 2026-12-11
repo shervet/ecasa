@@ -1182,41 +1182,6 @@ function energySection() {
   );
 }
 
-function storageSection() {
-  const c = cfg();
-  return section(
-    "storage",
-    "Stockage basse consommation",
-    "database",
-    `<div class="hint">eCasa garde tout en mémoire et n'écrit sur la carte SD que par lots. C'est ce qui protège la carte du Raspberry Pi.</div>
-    ${textRow("Fichier d'état", "state_file", c.state_file, { sub: "Snapshot JSON complet, réécrit au plus toutes les quelques secondes." })}
-    ${textRow("Dossier d'historique", "history_dir", c.history_dir, { sub: "Fichiers mensuels append-only, une ligne par heure." })}
-    <div class="form-grid">
-      <label class="field">
-        <span class="label">Intervalle d'écriture <span class="opt">secondes</span></span>
-        <input class="input" data-key="history_interval" data-number type="number" min="60" max="86400" step="60" value="${escapeHtml(c.history_interval ?? 900)}">
-      </label>
-      <label class="field">
-        <span class="label">Conservation <span class="opt">jours</span></span>
-        <input class="input" data-key="history_days" data-number type="number" min="7" max="3650" step="1" value="${escapeHtml(c.history_days ?? 180)}">
-      </label>
-      <label class="field">
-        <span class="label">Délai snapshot <span class="opt">secondes</span></span>
-        <input class="input" data-key="structural_delay" data-number type="number" min="1" max="600" step="1" value="${escapeHtml(c.structural_delay ?? 3)}">
-      </label>
-    </div>
-    ${row("Cache des fichiers web", "Les pages sont chargées en RAM au démarrage. Zéro lecture disque par requête.", toggle("cache_static", c.cache_static !== false))}
-    ${row("Compression gzip", "Réduit la taille des réponses réseau.", toggle("gzip_enabled", c.gzip_enabled !== false))}
-    <div class="card card-pad" style="background:var(--surface-2);box-shadow:none">
-      <div class="row-between" style="margin-bottom:8px">
-        <strong style="font-size:13px">Activité disque</strong>
-        <button class="btn btn-sm" type="button" id="storageFlush">${icon("save", 14)} Forcer l'écriture</button>
-      </div>
-      <div id="storageInfo" class="stack"></div>
-    </div>`
-  );
-}
-
 function serverSection() {
   const c = cfg();
   const urls = Array.isArray(c.network_urls) ? c.network_urls : [];
@@ -1291,10 +1256,6 @@ function serverSection() {
     <details class="stack sub-section" style="margin-top:18px">
       <summary class="card-title summary-row" style="cursor:pointer">${icon("sliders", 16)} Moteur de planning</summary>
       <div style="margin-top:8px">${engineSection()}</div>
-    </details>
-    <details class="stack sub-section" style="margin-top:18px">
-      <summary class="card-title summary-row" style="cursor:pointer">${icon("database", 16)} Stockage basse consommation</summary>
-      <div style="margin-top:8px">${storageSection()}</div>
     </details>
     <details class="stack sub-section" style="margin-top:18px">
       <summary class="card-title summary-row" style="cursor:pointer">${icon("shield", 16)} Tailscale</summary>
@@ -2049,21 +2010,6 @@ function bind() {
     if (event.key === "Enter") {
       event.preventDefault();
       searchWeatherCity();
-    }
-  });
-
-  root.querySelector("#storageFlush")?.addEventListener("click", async (event) => {
-    const button = event.currentTarget;
-    button.disabled = true;
-    try {
-      await post("/api/storage/flush");
-      await refreshSystem({ silent: true });
-      renderStorage();
-      toast("État écrit sur le disque.");
-    } catch (err) {
-      toastError(err);
-    } finally {
-      button.disabled = false;
     }
   });
 

@@ -156,9 +156,12 @@ export function lineChart({
     maxLabels: 8,
   });
   let xLabels = "";
+  let lastLabel = null;
   for (let i = 0; i < count; i += step) {
     const label = labels[i];
     if (label === undefined) continue;
+    if (label === lastLabel) continue;
+    lastLabel = label;
     const parts = String(label).split("|");
     const textFont = primaryFont;
     const tspanFont = secondaryFont;
