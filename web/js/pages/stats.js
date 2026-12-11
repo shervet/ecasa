@@ -243,6 +243,11 @@ function paintWiserEnergy(payload) {
     ${body}
   </div>`;
 
+  // Bulle de consommation au survol / appui sur les barres, comme le
+  // graphique de consommation électrique.
+  const barWrap = host.querySelector(".chart-wrap");
+  if (barWrap && items.length) attachBarTooltip(barWrap, { unit: "kWh" });
+
   host.querySelectorAll("[data-wiser-period]").forEach((button) => {
     button.addEventListener("click", () => {
       wiserPeriod = button.dataset.wiserPeriod;
