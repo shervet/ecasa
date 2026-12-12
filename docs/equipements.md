@@ -41,9 +41,14 @@ respecte les capacités réelles de l'appareil : une consigne hors plage est bor
 Dans **Réglages → Appareils → Cozytouch / Atlantic → Réglages climatisation**, deux
 défauts sont appliqués à chaque cycle sur les appareils qui exposent ces capacités :
 
-- **Soufflerie** (`atlantic_fan_default`) : vide (inchangé), `low`, `med`, `high`, `auto`.
+- **Soufflerie** (`atlantic_fan_default`) : vide (inchangé), `low`, `med`, `high`, `auto`, `quiet` (silencieuse, appareils compatibles).
 - **Orientation du flux** (`atlantic_airflow_default`) : vide, `swing` (balayage) ou
   `pos1` … `pos6` (position fixe).
+
+Le choix **Silencieuse** active la capacité Cozytouch `100802` avec la vitesse
+basse (`100801 = 1`) : ce n'est pas simplement la vitesse basse. Choisir ensuite
+une autre vitesse désactive le silencieux. Un appareil sans cette capacité ignore
+le choix silencieux, sans modifier sa ventilation.
 
 Une valeur vide laisse le réglage fait sur la télécommande. Aucune écriture n'est faite
 quand l'appareil est à l'arrêt, et les deux capacités sont réécrites après un changement

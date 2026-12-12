@@ -2,6 +2,7 @@
 
 Capacites Cozytouch utilisees :
     100801 ROOM_stFanSpeed              (1 basse, 2 moyenne, 3 haute, 5 auto)
+    100802 ROOM_bQuietFanModeEnable     (1 = silencieux)
     100803 ROOM_stLouverAirFlowDirection (1 a 6)
     100804 ROOM_bLouverSwingMode         (1 = balayage)
 """
@@ -10,7 +11,7 @@ import unittest
 from datetime import date, datetime, timedelta
 from unittest import mock
 
-from ecasa.atlantic import AtlanticError, ExecutionTimeout
+from ecasa.atlantic import AtlanticError, ExecutionTimeout, MockAtlanticClient
 from ecasa.engine import (
     AIRFLOW_POSITIONS,
     FAN_VALUES,
@@ -83,6 +84,7 @@ DEFAULT_DEVICE = {
     "cap_ambient": 117,
     "cap_prog": 184,
     "cap_fan": 100801,
+    "cap_quiet": 100802,
     "cap_louver": 100803,
     "cap_swing": 100804,
 }
@@ -97,6 +99,7 @@ def live_caps(overrides=None):
         177: "24",
         184: "0",
         100801: "5",  # auto
+        100802: "0",  # silencieux desactive
         100803: "4",
         100804: "0",
     }
@@ -116,15 +119,17 @@ def make_engine(settings=None, device=None, caps=None, client=None):
 class DetectCapsTests(unittest.TestCase):
     def test_airflow_capabilities_detected(self):
         caps = detect_caps(
-            {7: "3", 40: "24", 100801: "5", 100803: "4", 100804: "0"}
+            {7: "3", 40: "24", 100801: "5", 100802: "0", 100803: "4", 100804: "0"}
         )
         self.assertEqual(caps["cap_fan"], 100801)
+        self.assertEqual(caps["cap_quiet"], 100802)
         self.assertEqual(caps["cap_louver"], 100803)
         self.assertEqual(caps["cap_swing"], 100804)
 
     def test_missing_capabilities_are_zero(self):
         caps = detect_caps({7: "3", 40: "24"})
         self.assertEqual(caps["cap_fan"], 0)
+        self.assertEqual(caps["cap_quiet"], 0)
         self.assertEqual(caps["cap_louver"], 0)
         self.assertEqual(caps["cap_swing"], 0)
 
@@ -143,20 +148,26 @@ class SettingsTests(unittest.TestCase):
         )
         self.assertEqual(result["atlantic_fan_default"], "auto")
         self.assertEqual(result["atlantic_airflow_default"], "swing")
+        self.assertEqual(
+            store.set_settings({"atlantic_fan_default": "quiet"})["atlantic_fan_default"],
+            "quiet",
+        )
 
     def test_device_capability_columns(self):
         store = MemoryStore(None)
         store.upsert_device(DEVICE_ID, "Clim")
         device = store.device(DEVICE_ID)
         self.assertEqual(device["cap_fan"], 0)
+        self.assertEqual(device["cap_quiet"], 0)
         self.assertEqual(device["cap_louver"], 0)
         self.assertEqual(device["cap_swing"], 0)
 
         device = store.update_device(
             DEVICE_ID,
-            {"cap_fan": 100801, "cap_louver": 100803, "cap_swing": 100804},
+            {"cap_fan": 100801, "cap_quiet": 100802, "cap_louver": 100803, "cap_swing": 100804},
         )
         self.assertEqual(device["cap_fan"], 100801)
+        self.assertEqual(device["cap_quiet"], 100802)
         self.assertEqual(device["cap_louver"], 100803)
         self.assertEqual(device["cap_swing"], 100804)
 
@@ -236,6 +247,129 @@ class ApplyDefaultsTests(unittest.TestCase):
         self.assertEqual(current["airflow_label"], "Position 3")
 
 
+class QuietFanTests(unittest.TestCase):
+    def test_quiet_sets_low_speed_then_enables_quiet(self):
+        engine, _store, client = make_engine({"atlantic_fan_default": "quiet"})
+        self.assertTrue(engine._apply(dict(DEFAULT_DEVICE), DESIRED, force=True))
+        self.assertEqual(client.writes, [(100801, "1"), (100802, "1")])
+        self.assertEqual(engine.current(DEVICE_ID)["fan"], "quiet")
+        self.assertEqual(engine.current(DEVICE_ID)["fan_label"], "Silencieuse")
+        self.assertIn("soufflerie silencieuse", engine.last_action)
+        self.assertFalse(engine._apply(dict(DEFAULT_DEVICE), DESIRED, force=True))
+        self.assertEqual(len(client.writes), 2)
+
+    def test_low_speed_is_not_itself_quiet(self):
+        engine, _store, client = make_engine(
+            {"atlantic_fan_default": "quiet"}, caps=live_caps({100801: "1"}),
+        )
+        self.assertEqual(engine.current(DEVICE_ID)["fan"], "low")
+        self.assertTrue(engine._apply(dict(DEFAULT_DEVICE), DESIRED, force=True))
+        self.assertEqual(client.writes, [(100802, "1")])
+
+    def test_other_speeds_disable_quiet_first(self):
+        for choice, target in FAN_VALUES.items():
+            with self.subTest(choice=choice):
+                engine, _store, client = make_engine(
+                    {"atlantic_fan_default": choice},
+                    caps=live_caps({100801: "1", 100802: "1"}),
+                )
+                self.assertTrue(engine._apply(dict(DEFAULT_DEVICE), DESIRED, force=True))
+                expected = [(100802, "0")]
+                if target != "1":
+                    expected.append((100801, target))
+                self.assertEqual(client.writes, expected)
+                self.assertEqual(engine.current(DEVICE_ID)["fan"], choice)
+                self.assertFalse(engine._apply(dict(DEFAULT_DEVICE), DESIRED, force=True))
+
+    def test_unchanged_leaves_quiet_alone(self):
+        engine, _store, client = make_engine(caps=live_caps({100801: "1", 100802: "1"}))
+        self.assertFalse(engine._apply(dict(DEFAULT_DEVICE), DESIRED, force=True))
+        self.assertEqual(client.writes, [])
+        self.assertEqual(engine.current(DEVICE_ID)["fan"], "quiet")
+
+    def test_unsupported_quiet_does_not_change_fan(self):
+        for cap_fan, cap_quiet in ((100801, 0), (0, 100802), (0, 0)):
+            with self.subTest(cap_fan=cap_fan, cap_quiet=cap_quiet):
+                device = dict(DEFAULT_DEVICE, cap_fan=cap_fan, cap_quiet=cap_quiet)
+                engine, _store, client = make_engine(
+                    {"atlantic_fan_default": "quiet"}, device=device,
+                )
+                self.assertFalse(engine._apply(device, DESIRED, force=True))
+                self.assertEqual(client.writes, [])
+
+    def test_legacy_device_without_quiet_column_still_sets_normal_fan(self):
+        device = dict(DEFAULT_DEVICE)
+        device.pop("cap_quiet")
+        engine, _store, client = make_engine(
+            {"atlantic_fan_default": "high"}, device=device,
+        )
+        self.assertTrue(engine._apply(device, DESIRED, force=True))
+        self.assertEqual(client.writes, [(100801, "3")])
+
+    def test_off_does_not_enable_or_disable_quiet(self):
+        for quiet in ("0", "1"):
+            for choice in ("quiet", "auto"):
+                with self.subTest(quiet=quiet, choice=choice):
+                    engine, _store, client = make_engine(
+                        {"atlantic_fan_default": choice},
+                        caps=live_caps({7: "0", 100802: quiet}),
+                    )
+                    self.assertFalse(engine._apply(
+                        dict(DEFAULT_DEVICE), {"mode": "off", "temp": 24}, force=True,
+                    ))
+                    self.assertEqual(client.writes, [])
+
+    def test_mode_change_reapplies_quiet_even_if_previous_fan_matches(self):
+        engine, _store, client = make_engine(
+            {"atlantic_fan_default": "quiet"},
+            caps=live_caps({7: "4", 100801: "1", 100802: "1"}),
+        )
+        self.assertTrue(engine._apply(dict(DEFAULT_DEVICE), DESIRED, force=True))
+        self.assertEqual(client.writes, [(7, "3"), (100801, "1"), (100802, "1")])
+
+    def test_mode_change_reapplies_normal_speed_and_disables_quiet(self):
+        engine, _store, client = make_engine(
+            {"atlantic_fan_default": "auto"}, caps=live_caps({7: "4"}),
+        )
+        self.assertTrue(engine._apply(dict(DEFAULT_DEVICE), DESIRED, force=True))
+        self.assertEqual(client.writes, [(7, "3"), (100802, "0"), (100801, "5")])
+
+    def test_quiet_failure_keeps_error_context_and_does_not_claim_success(self):
+        engine, _store, client = make_engine(
+            {"atlantic_fan_default": "quiet"}, caps=live_caps({100801: "1"}),
+            client=FailingClient(),
+        )
+        self.assertFalse(engine._apply(dict(DEFAULT_DEVICE), DESIRED, force=True))
+        self.assertEqual(client.writes, [(100802, "1")])
+        self.assertIn("soufflerie silencieuse (capacite 100802 = 1)", engine.last_error)
+        self.assertEqual(engine.current(DEVICE_ID)["fan"], "low")
+
+    def test_unconfirmed_quiet_write_is_not_repeated_immediately(self):
+        engine, _store, client = make_engine(
+            {"atlantic_fan_default": "quiet"}, caps=live_caps({100801: "1"}),
+            client=TimeoutClient(),
+        )
+        self.assertTrue(engine._apply(dict(DEFAULT_DEVICE), DESIRED, force=True))
+        self.assertIsNone(engine.last_error)
+        self.assertIn("confirmation non reçue", engine.last_action)
+        self.assertEqual(engine.current(DEVICE_ID)["fan"], "quiet")
+        self.assertFalse(engine._apply(dict(DEFAULT_DEVICE), DESIRED, force=True))
+        self.assertEqual(client.writes, [(100802, "1")])
+
+    def test_mock_devices_expose_quiet_capability(self):
+        for devices in (None, [dict(DEFAULT_DEVICE)]):
+            with self.subTest(existing_devices=bool(devices)):
+                store = MemoryStore(None)
+                engine = Engine(store, MockAtlanticClient(devices))
+                engine.poll()
+                device = store.devices()[0]
+                self.assertEqual(device["cap_quiet"], 100802)
+                store.set_settings({"atlantic_fan_default": "quiet"})
+                self.assertTrue(engine._apply(device, DESIRED, force=True))
+                engine.poll()
+                self.assertEqual(engine.current(device["device_id"])["fan"], "quiet")
+
+
 class ExecutionTimeoutTests(unittest.TestCase):
     """Un ordre accepte mais non confirme ne doit pas etre une erreur rouge."""
 
@@ -295,6 +429,7 @@ class PollBackfillTests(unittest.TestCase):
                                 {"capabilityId": 7, "value": "3"},
                                 {"capabilityId": 40, "value": "24"},
                                 {"capabilityId": 100801, "value": "5"},
+                                {"capabilityId": 100802, "value": "0"},
                                 {"capabilityId": 100803, "value": "4"},
                                 {"capabilityId": 100804, "value": "0"},
                             ],
@@ -307,6 +442,7 @@ class PollBackfillTests(unittest.TestCase):
 
         device = store.device(DEVICE_ID)
         self.assertEqual(device["cap_fan"], 100801)
+        self.assertEqual(device["cap_quiet"], 100802)
         self.assertEqual(device["cap_louver"], 100803)
         self.assertEqual(device["cap_swing"], 100804)
 

@@ -760,11 +760,12 @@ function devicesSection() {
             [
               ["", "Inchangée (télécommande)"],
               ["auto", "Automatique"],
+              ["quiet", "Silencieuse"],
               ["low", "Basse"],
               ["med", "Moyenne"],
               ["high", "Haute"],
             ],
-            { sub: "Vitesse appliquée quand eCasa pilote la clim." }
+            { sub: "Vitesse appliquée quand eCasa pilote la clim. Silencieuse : uniquement sur les appareils compatibles." }
           )}
           ${selectRow(
             "Orientation du flux d'air",

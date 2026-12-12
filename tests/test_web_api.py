@@ -93,6 +93,15 @@ class _ApiTestBase(unittest.TestCase):
 
 
 class WebApiTests(_ApiTestBase):
+    def test_quiet_fan_setting_is_saved_and_applied(self):
+        status, payload = self.call(
+            "PUT", "/api/settings", {"atlantic_fan_default": "quiet"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["settings"]["atlantic_fan_default"], "quiet")
+        self.assertEqual(self.store.settings()["atlantic_fan_default"], "quiet")
+        self.app.engine.tick.assert_called_once_with(force=True)
+
     def test_annual_temperature_endpoint(self):
         status, payload = self.call(
             "GET", "/api/stats/temperature?range=year"

@@ -328,7 +328,8 @@ class MockAtlanticClient:
 
     Les identifiants de capacites sont ceux d'une clim Atlantic (passerelle
     Navizone) : 7 = mode, 40 = consigne, 117 = temperature ambiante,
-    100801 = soufflerie, 100803 = orientation des volets, 100804 = balayage.
+    100801 = soufflerie, 100802 = silencieux,
+    100803 = orientation des volets, 100804 = balayage.
     L'ancien identifiant 17 (consigne sur certains firmwares) reste accepte
     lorsqu'il est fourni par un appareil deja enregistre.
 
@@ -354,6 +355,7 @@ class MockAtlanticClient:
                 setpoint_cap = int(device.get("cap_setpoint") or 40)
                 ambient_cap = int(device.get("cap_ambient") or 117)
                 fan_cap = int(device.get("cap_fan") or 0) or 100801
+                quiet_cap = int(device.get("cap_quiet") or 0) or 100802
                 louver_cap = int(device.get("cap_louver") or 0) or 100803
                 swing_cap = int(device.get("cap_swing") or 0) or 100804
                 name = device.get("name") or f"Appareil {device_id}"
@@ -367,6 +369,7 @@ class MockAtlanticClient:
                             setpoint_cap: "20",
                             ambient_cap: "21.0",
                             fan_cap: "5",
+                            quiet_cap: "0",
                             louver_cap: "4",
                             swing_cap: "0",
                             154: name,
@@ -392,6 +395,7 @@ class MockAtlanticClient:
                             117: ambient,
                             154: name,
                             100801: "5",
+                            100802: "0",
                             100803: "4",
                             100804: "0",
                         },

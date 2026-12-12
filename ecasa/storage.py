@@ -46,7 +46,7 @@ DEFAULT_SETTINGS = {
     "engine_enabled": "1",   # 0 = pause du moteur de planning
     # Valeurs appliquees a la clim Atlantic quand le moteur pilote l'appareil.
     # Vide = ne pas toucher au reglage fait sur la telecommande.
-    "atlantic_fan_default": "",       # "" | low | med | high | auto
+    "atlantic_fan_default": "",       # "" | low | med | high | auto | quiet
     "atlantic_airflow_default": "",   # "" | swing | pos1 ... pos6
     "presence_mode": "present",       # present | absent (l'absence domine les overrides)
     # Fenetre de vacances / absence programmee (dates ISO, fin incluse).
@@ -1012,6 +1012,7 @@ class MemoryStore:
                     "cap_ambient": 40,
                     "cap_prog": 0,
                     "cap_fan": 0,
+                    "cap_quiet": 0,
                     "cap_louver": 0,
                     "cap_swing": 0,
                     "position": len(self._devices),
@@ -1055,7 +1056,7 @@ class MemoryStore:
     def update_device(self, device_id: int, changes: dict) -> dict | None:
         allowed = (
             "name", "enabled", "cap_mode", "cap_setpoint", "cap_setpoint_cool",
-            "cap_ambient", "cap_prog", "cap_fan", "cap_louver", "cap_swing",
+            "cap_ambient", "cap_prog", "cap_fan", "cap_quiet", "cap_louver", "cap_swing",
             "position", "device_type",
             "wiser_room_id", "wiser_actuator_ids", "temp_sensor_device_id", "room_id",
             "temp_min", "temp_max", "frost_temp", "frost_mode",

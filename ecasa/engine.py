@@ -56,14 +56,19 @@ WISER_FROST_TEMP = 6.0
 # Soufflerie et orientation du flux d'air (catalogue Cozytouch) :
 #   100800 ROOM_stFanModeSequence      (sequence de vitesses disponibles)
 #   100801 ROOM_stFanSpeed             (1 basse, 2 moyenne, 3 haute, 5 auto)
+#   100802 ROOM_bQuietFanModeEnable   (1 = silencieux, vitesse basse)
 #   100803 ROOM_stLouverAirFlowDirection (1 a 6, position des volets)
 #   100804 ROOM_bLouverSwingMode       (1 = balayage)
 FAN_CAP = 100801
+QUIET_CAP = 100802
 LOUVER_CAP = 100803
 SWING_CAP = 100804
 
 FAN_VALUES = {"low": "1", "med": "2", "high": "3", "auto": "5"}
-FAN_LABELS = {"low": "Basse", "med": "Moyenne", "high": "Haute", "auto": "Automatique"}
+FAN_LABELS = {
+    "low": "Basse", "med": "Moyenne", "high": "Haute",
+    "auto": "Automatique", "quiet": "Silencieuse",
+}
 AIRFLOW_POSITIONS = {f"pos{index}": str(index) for index in range(1, 7)}
 
 
@@ -264,6 +269,7 @@ def detect_caps(caps: dict) -> dict:
         "cap_ambient": 117 if 117 in caps else 40,
         "cap_prog": 184 if 184 in caps else 0,
         "cap_fan": FAN_CAP if FAN_CAP in caps else 0,
+        "cap_quiet": QUIET_CAP if QUIET_CAP in caps else 0,
         "cap_louver": LOUVER_CAP if LOUVER_CAP in caps else 0,
         "cap_swing": SWING_CAP if SWING_CAP in caps else 0,
     }
@@ -761,12 +767,15 @@ class Engine:
 
         # Soufflerie et orientation du flux d'air (si l'appareil les expose).
         fan_cap = int(device.get("cap_fan") or 0)
+        quiet_cap = int(device.get("cap_quiet") or 0)
         louver_cap = int(device.get("cap_louver") or 0)
         swing_cap = int(device.get("cap_swing") or 0)
         fan_raw = _mode_value(caps.get(fan_cap)) if fan_cap else ""
         fan_name = next(
             (name for name, value in FAN_VALUES.items() if value == fan_raw), None
         )
+        if quiet_cap and _mode_value(caps.get(quiet_cap)) == "1":
+            fan_name = "quiet"
         swing_raw = _mode_value(caps.get(swing_cap)) if swing_cap else ""
         louver_raw = _mode_value(caps.get(louver_cap)) if louver_cap else ""
         if swing_raw == "1":
@@ -1568,9 +1577,18 @@ class Engine:
         fan_choice = str(settings.get("atlantic_fan_default") or "").strip()
         airflow_choice = str(settings.get("atlantic_airflow_default") or "").strip()
         fan_cap = int(device.get("cap_fan") or 0)
+        quiet_cap = int(device.get("cap_quiet") or 0)
         louver_cap = int(device.get("cap_louver") or 0)
         swing_cap = int(device.get("cap_swing") or 0)
-        fan_target = FAN_VALUES.get(fan_choice)
+        # Le silencieux est un interrupteur distinct, pas une cinquieme
+        # valeur de FanSpeed. Atlantic impose la vitesse basse avec ce mode.
+        fan_target = FAN_VALUES.get(
+            "low" if fan_choice == "quiet" and quiet_cap else fan_choice
+        )
+        quiet_target = (
+            ("1" if fan_choice == "quiet" else "0")
+            if fan_target and quiet_cap else None
+        )
         airflow_swing = airflow_choice == "swing"
         airflow_pos = AIRFLOW_POSITIONS.get(airflow_choice)
         # Inutile de regler la soufflerie ou les volets quand la clim est arretee.
@@ -1584,8 +1602,16 @@ class Engine:
         temp_ok = temp_now is not None and abs(temp_now - want_temp) < 0.05
         prog_ok = not prog_cap or _mode_value(live.get(prog_cap)) != "1"
 
+        fan_speed_ok = _mode_value(live.get(fan_cap)) == fan_target
+        quiet_ok = quiet_target is None or (
+            _mode_value(live.get(quiet_cap)) == quiet_target
+        )
         fan_ok = not (ac_active and fan_cap and fan_target) or (
-            _mode_value(live.get(fan_cap)) == fan_target
+            fan_speed_ok and quiet_ok
+        )
+        # Un changement de mode peut reinitialiser la ventilation.
+        fan_needs_write = ac_active and fan_cap and fan_target and (
+            not fan_ok or not mode_ok
         )
         swing_ok = True
         louver_ok = True
@@ -1657,10 +1683,22 @@ class Engine:
 
             # Apres le mode : certaines telecommandes reinitialisent la
             # soufflerie et les volets quand le mode change.
-            if ac_active and fan_cap and fan_target and not fan_ok:
-                write(fan_cap, fan_target, "soufflerie")
-                with self._lock:
-                    self.state.setdefault(device_id, {})[fan_cap] = fan_target
+            if fan_needs_write:
+                # Sortir du silencieux AVANT de choisir une vitesse normale.
+                if quiet_target == "0" and (not quiet_ok or not mode_ok):
+                    write(quiet_cap, "0", "soufflerie silencieuse")
+                    with self._lock:
+                        self.state.setdefault(device_id, {})[quiet_cap] = "0"
+                if not fan_speed_ok or not mode_ok:
+                    write(fan_cap, fan_target, "soufflerie")
+                    with self._lock:
+                        self.state.setdefault(device_id, {})[fan_cap] = fan_target
+                # Activer apres la vitesse basse : une ecriture de vitesse
+                # pourrait sinon annuler le mode silencieux.
+                if quiet_target == "1":
+                    write(quiet_cap, "1", "soufflerie silencieuse")
+                    with self._lock:
+                        self.state.setdefault(device_id, {})[quiet_cap] = "1"
                 changed = True
 
             if ac_active and not airflow_ok:
@@ -1696,7 +1734,7 @@ class Engine:
             elif temp_relevant and not temp_ok:
                 label_name = VALUE_LABELS.get(want_mode, desired.get("mode_label", desired["mode"]))
                 parts.append(f"{label_name} {want_temp:g} °C")
-            if ac_active and fan_cap and fan_target and not fan_ok:
+            if fan_needs_write:
                 parts.append(f"soufflerie {FAN_LABELS[fan_choice].lower()}")
             if ac_active and not airflow_ok:
                 if airflow_swing and swing_cap:
