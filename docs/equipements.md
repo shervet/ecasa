@@ -54,6 +54,29 @@ Une valeur vide laisse le réglage fait sur la télécommande. Aucune écriture 
 quand l'appareil est à l'arrêt, et les deux capacités sont réécrites après un changement
 de mode (certaines télécommandes les réinitialisent).
 
+### Absence / hors gel natif Atlantic
+
+Quand l'appareil expose les capacités `100260` (période d'absence) et `100261`
+(état d'absence), les modes **Absent** et **Vacances** d'eCasa utilisent désormais
+l'absence native : la température est gérée par la clim, sans écrire de consigne,
+de vitesse de ventilation ou de position de volets. Le mode Chauffage est
+sélectionné si nécessaire, pour ne pas rester en Froid ou à l'arrêt.
+
+Sur la Murao Smart testée, le bouton **10 °C** de la télécommande fait passer
+`100261` à `1` et `100260` à `[0,18446744073709551615]`. eCasa reproduit ces
+paramètres pour une absence sans échéance côté clim ; le retour est géré par eCasa.
+Il ne modifie pas la consigne générique d'absence `172` (7 °C sur cet appareil),
+qui ne permet pas de déduire la température réellement utilisée par le mode natif.
+La consigne de chauffage normale retournée par l'API (16 °C dans ce test) n'est
+pas affichée comme une consigne de hors gel : l'interface indique **Hors gel natif**.
+
+Au retour en **Présent** ou à la fin des vacances, eCasa désactive l'absence
+native, efface sa période puis réapplique le planning. Cela suppose que le moteur
+eCasa soit actif ; il ne programme pas de date de retour dans la clim.
+Les anciens réglages de température et mode hors gel restent conservés mais ne
+sont plus utilisés sur les appareils compatibles. Sur les appareils sans ces
+capacités, le comportement réglable précédent est conservé. Wiser est inchangé.
+
 ### Forçages temporaires
 
 Depuis l'accueil ou la feuille d'un appareil : choisir un mode et une consigne, puis

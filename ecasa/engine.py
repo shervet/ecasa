@@ -64,12 +64,27 @@ QUIET_CAP = 100802
 LOUVER_CAP = 100803
 SWING_CAP = 100804
 
+# Absence native observee sur Murao Smart apres activation du bouton 10 °C.
+# Ne pas utiliser 172 (consigne generique d'absence) ni ecrire 40 = 10 :
+# la consigne standard reste a 16 °C alors que le hors gel natif est actif.
+AWAY_CAP = 100261
+AWAY_DATES_CAP = 100260
+AWAY_FOREVER = [0, (1 << 64) - 1]
+
 FAN_VALUES = {"low": "1", "med": "2", "high": "3", "auto": "5"}
 FAN_LABELS = {
     "low": "Basse", "med": "Moyenne", "high": "Haute",
     "auto": "Automatique", "quiet": "Silencieuse",
 }
 AIRFLOW_POSITIONS = {f"pos{index}": str(index) for index in range(1, 7)}
+
+
+def _away_dates(value) -> list | None:
+    try:
+        dates = json.loads(value) if isinstance(value, str) else value
+    except (ValueError, TypeError):
+        return None
+    return dates if isinstance(dates, list) and len(dates) == 2 else None
 
 
 def _iso_date(value) -> date | None:
@@ -270,6 +285,8 @@ def detect_caps(caps: dict) -> dict:
         "cap_prog": 184 if 184 in caps else 0,
         "cap_fan": FAN_CAP if FAN_CAP in caps else 0,
         "cap_quiet": QUIET_CAP if QUIET_CAP in caps else 0,
+        "cap_away": AWAY_CAP if AWAY_CAP in caps and AWAY_DATES_CAP in caps else 0,
+        "cap_away_dates": AWAY_DATES_CAP if AWAY_CAP in caps and AWAY_DATES_CAP in caps else 0,
         "cap_louver": LOUVER_CAP if LOUVER_CAP in caps else 0,
         "cap_swing": SWING_CAP if SWING_CAP in caps else 0,
     }
@@ -801,12 +818,19 @@ class Engine:
                 wiser_humidity = w_room.get("humidity")
                 wiser_sensor_name = sensor_dev.get("name")
 
+        away_cap = int(device.get("cap_away") or 0)
+        native_away = bool(away_cap and _mode_value(caps.get(away_cap)) == "1")
         return {
             "device_type": "atlantic",
             "mode": mode_name,
-            "mode_label": MODE_LABELS.get(mode_name, mode_name) if mode_name else None,
+            "mode_label": "Hors gel natif" if native_away else (
+                MODE_LABELS.get(mode_name, mode_name) if mode_name else None
+            ),
             "mode_raw": mode,
-            "temp": _as_float(caps.get(self.setpoint_cap(device, mode))),
+            "native_away": native_away,
+            # La consigne normale renvoyee pendant l'absence (16 °C sur
+            # Murao) n'est pas la temperature du hors gel natif.
+            "temp": None if native_away else _as_float(caps.get(self.setpoint_cap(device, mode))),
             "ambient": ambient_split,
             "wiser_ambient": wiser_ambient,
             "wiser_humidity": wiser_humidity,
@@ -901,9 +925,18 @@ class Engine:
         return desired, f"planning {week}", None
 
     def _absent_desired(self, device: dict) -> dict:
-        """Consigne d'absence : hors gel paramétrable, sans passer par le planning."""
+        """Absence native Atlantic si disponible, sinon consigne paramétrable."""
         dev_type = device.get("device_type", "atlantic")
         if dev_type == "atlantic":
+            if device.get("cap_away") and device.get("cap_away_dates"):
+                return {
+                    "mode": "heat",
+                    "mode_label": "Hors gel natif",
+                    "temp": None,
+                    "native_away": True,
+                }
+            # Ancien comportement conserve sur les appareils qui n'exposent
+            # pas les commandes d'absence native.
             frost_temp = device.get("frost_temp") or 16
             frost_mode = device.get("frost_mode") or "heat"
             return {
@@ -1522,9 +1555,79 @@ class Engine:
 
             desired, source, _ = self.desired_for(device)
             if desired is None:
+                # Sans planning, le retour en Present doit quand meme sortir
+                # de l'absence native, sans inventer une consigne de confort.
+                if (device.get("device_type", "atlantic") == "atlantic"
+                        and device.get("cap_away") and device.get("cap_away_dates")):
+                    self._apply_native_away(device, active=False, force=force)
                 continue
 
             self._apply(device, desired, force=force)
+
+    def _apply_native_away(self, device: dict, active: bool = True,
+                           force: bool = False) -> bool:
+        """Confie le hors gel a Atlantic, sans consigne ni ventilation imposee."""
+        device_id = device["device_id"]
+        away_cap = int(device.get("cap_away") or 0)
+        dates_cap = int(device.get("cap_away_dates") or 0)
+        if not away_cap or not dates_cap:
+            self.last_error = "Absence native indisponible sur cet appareil Atlantic"
+            self.store.log("erreur", self.last_error, device_id)
+            return False
+        with self._lock:
+            live = dict(self.state.get(device_id, {}))
+        flag = "1" if active else "0"
+        dates = AWAY_FOREVER if active else [0, 0]
+        mode_cap = int(device.get("cap_mode") or 7)
+        heat_ok = not active or _mode_value(live.get(mode_cap)) == MODE_VALUES["heat"]
+        if (heat_ok and _mode_value(live.get(away_cap)) == flag
+                and _away_dates(live.get(dates_cap)) == dates):
+            return False
+        if not force and time.time() - self._last_attempt.get(device_id, 0.0) < ANTI_FLAP_SECONDS:
+            return False
+        self._last_attempt[device_id] = time.time()
+        pair = json.dumps(dates, separators=(",", ":"))
+        # Activer comme le bouton 10 °C : fenetre illimitee, puis etat actif.
+        # Pour sortir, desactiver d'abord le mode, puis vider sa fenetre.
+        commands = [(dates_cap, pair), (away_cap, flag)] if active else [
+            (away_cap, flag), (dates_cap, pair),
+        ]
+        # Le hors gel doit chauffer : ne pas heriter d'un mode Froid ou
+        # Arret utilise avant l'absence. Aucune temperature n'est envoyee.
+        if not heat_ok:
+            commands.insert(0, (mode_cap, MODE_VALUES["heat"]))
+        unconfirmed = False
+        try:
+            for cap_id, value in commands:
+                try:
+                    self.client.write_capability(device_id, cap_id, value)
+                except ExecutionTimeout as err:
+                    unconfirmed = True
+                    self.store.log(
+                        "avertissement",
+                        f"Absence native (capacite {cap_id} = {value}) : {err}",
+                        device_id,
+                    )
+                except AtlanticError as err:
+                    raise AtlanticError(
+                        f"Absence native (capacite {cap_id} = {value}) : {err}"
+                    ) from err
+                with self._lock:
+                    self.state.setdefault(device_id, {})[cap_id] = value
+        except AtlanticError as err:
+            self.last_error = str(err)
+            self.store.log("erreur", self.last_error, device_id)
+            return False
+        label = (
+            "hors gel natif (température gérée par la clim)"
+            if active else "absence native désactivée"
+        )
+        if unconfirmed:
+            label += " (confirmation non reçue)"
+        self.last_action = f"{datetime.now():%H:%M:%S} {device['name']} -> {label}"
+        self.store.log("action", f"Appliqué : {label}", device_id)
+        self.last_error = None
+        return True
 
     def _apply(self, device: dict, desired: dict, force: bool = False) -> bool:
         device_id = device["device_id"]
@@ -1566,6 +1669,8 @@ class Engine:
                 return False
 
         # APPLICATION CLIMATISATION ATLANTIC COZYTOUCH
+        if desired.get("native_away"):
+            return self._apply_native_away(device, force=force)
         current = self.current(device_id)
         settings = self.store.settings()
         want_mode = MODE_VALUES.get(desired["mode"], "0")
@@ -1597,10 +1702,18 @@ class Engine:
         with self._lock:
             live = dict(self.state.get(device_id, {}))
 
-        mode_ok = current.get("mode_raw") == want_mode
+        away_cap = int(device.get("cap_away") or 0)
+        away_dates_cap = int(device.get("cap_away_dates") or 0)
+        away_needs_clear = bool(away_cap and away_dates_cap and (
+            _mode_value(live.get(away_cap)) in ("1", "2")
+            or _away_dates(live.get(away_dates_cap)) not in (None, [0, 0])
+        ))
+        # Le retour en Present libere le mode natif AVANT de reaffirmer
+        # mode, consigne et reglages : la sortie peut restaurer un ancien etat.
+        mode_ok = not away_needs_clear and current.get("mode_raw") == want_mode
         temp_now = _as_float(live.get(temp_cap))
-        temp_ok = temp_now is not None and abs(temp_now - want_temp) < 0.05
-        prog_ok = not prog_cap or _mode_value(live.get(prog_cap)) != "1"
+        temp_ok = not away_needs_clear and temp_now is not None and abs(temp_now - want_temp) < 0.05
+        prog_ok = not prog_cap or (not away_needs_clear and _mode_value(live.get(prog_cap)) != "1")
 
         fan_speed_ok = _mode_value(live.get(fan_cap)) == fan_target
         quiet_ok = quiet_target is None or (
@@ -1617,15 +1730,17 @@ class Engine:
         louver_ok = True
         if ac_active:
             if airflow_swing and swing_cap:
-                swing_ok = _mode_value(live.get(swing_cap)) == "1"
+                swing_ok = not away_needs_clear and _mode_value(live.get(swing_cap)) == "1"
             elif airflow_pos and louver_cap:
                 # Une position fixe suppose le balayage desactive.
-                swing_ok = not swing_cap or _mode_value(live.get(swing_cap)) == "0"
-                louver_ok = _mode_value(live.get(louver_cap)) == airflow_pos
+                swing_ok = not swing_cap or (
+                    not away_needs_clear and _mode_value(live.get(swing_cap)) == "0"
+                )
+                louver_ok = not away_needs_clear and _mode_value(live.get(louver_cap)) == airflow_pos
         airflow_ok = swing_ok and louver_ok
 
         temp_relevant = want_mode not in ("0", "7")
-        if mode_ok and prog_ok and fan_ok and airflow_ok and (
+        if not away_needs_clear and mode_ok and prog_ok and fan_ok and airflow_ok and (
             temp_ok or not temp_relevant
         ):
             return False
@@ -1662,6 +1777,13 @@ class Engine:
 
         try:
             changed = False
+
+            if away_needs_clear:
+                for cap_id, value in ((away_cap, "0"), (away_dates_cap, "[0,0]")):
+                    write(cap_id, value, "sortie d'absence native")
+                    with self._lock:
+                        self.state.setdefault(device_id, {})[cap_id] = value
+                changed = True
 
             if not prog_ok:
                 write(prog_cap, "0", "programme natif")
@@ -1721,6 +1843,8 @@ class Engine:
                 return False
 
             parts = []
+            if away_needs_clear:
+                parts.append("absence native désactivée")
             if not prog_ok:
                 parts.append("programme natif désactivé")
             if not mode_ok:

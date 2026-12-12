@@ -22,6 +22,7 @@ import {
   modeLabel,
   minutesToTime,
   mondayOf,
+  nativeAwaySupported,
   parseDate,
   uptime,
   weekdayLong,
@@ -3044,6 +3045,7 @@ function renderDevices() {
             : "";
         const tempMin = device.temp_min ?? (isWiser ? 0 : 16);
         const tempMax = device.temp_max ?? 30;
+        const nativeAway = nativeAwaySupported(device);
         const frostTemp = device.frost_temp ?? (isWiser ? 10 : 16);
         const frostMode = isWiser
           ? "Hors gel"
@@ -3084,7 +3086,7 @@ function renderDevices() {
                 ${meta("Pièce", room)}
                 ${meta("Température", ambient == null ? "—" : `${fmtTemp(ambient)} °C${humidityLabel}`)}
                 ${meta("Plage", `${fmtTemp(tempMin)}–${fmtTemp(tempMax)} °C`)}
-                ${meta("Hors gel", `${fmtTemp(frostTemp)} °C (${frostMode})`)}
+                ${meta("Hors gel", nativeAway ? "Natif — géré par la clim" : `${fmtTemp(frostTemp)} °C (${frostMode})`)}
                 ${isWiser
                   ? meta("Zone Wiser", String(device.wiser_room_id ?? "—"))
                   : meta("Capteur dédié", sensor?.name || "Aucun (sonde de l'appareil)")}
@@ -3198,6 +3200,7 @@ function openDeviceEditor(device) {
         `<option value="${item.device_id}"${Number(device.temp_sensor_device_id) === Number(item.device_id) ? " selected" : ""}>${escapeHtml(item.name)}</option>`
     )
     .join("")}`;
+  const nativeAway = nativeAwaySupported(device);
   const frostMode = device.frost_mode || "heat";
   const frostModeOptions = modeOptions()
     .map(
@@ -3244,7 +3247,7 @@ function openDeviceEditor(device) {
     </div>
     <details open>
       <summary class="label" style="cursor:pointer">Hors gel</summary>
-      <div class="form-grid mt-2">
+      ${nativeAway ? `<p class="hint mt-2">En mode Absent ou Vacances, eCasa active l'absence native Atlantic. La clim gère sa température : aucune consigne de température ni de ventilation n'est envoyée. Au retour en Présent, eCasa désactive ce mode et reprend le planning.</p>` : `<div class="form-grid mt-2">
         <label class="field">
           <span class="label">Température hors gel (°C)</span>
           <input class="input" data-frost-temp type="number" step="0.5" min="0" value="${escapeHtml(device.frost_temp ?? (device.device_type === "wiser" ? 10 : 16))}">
@@ -3253,7 +3256,7 @@ function openDeviceEditor(device) {
           <span class="label">Mode hors gel</span>
           <select class="select" data-frost-mode>${frostModeOptions}</select>
         </label>` : ""}
-      </div>
+      </div>`}
     </details>
     ${row("Pilotage autorisé", "Désactive pour ignorer cet appareil sans le retirer.", `<label class="switch"><input type="checkbox" data-enabled${Number(device.enabled) !== 0 ? " checked" : ""}><span class="track"></span></label>`)}
     <label class="field">
@@ -3299,7 +3302,6 @@ function openDeviceEditor(device) {
         wiser_room_id: number("[data-wiser-room]"),
         temp_min: Number(val("[data-temp-min]")?.value || 0),
         temp_max: Number(val("[data-temp-max]")?.value || 0),
-        frost_temp: number("[data-frost-temp]"),
         enabled: val("[data-enabled]").checked ? 1 : 0,
         temp_sensor_device_id: number("[data-temp-sensor]"),
         cap_mode: number("[data-cap-mode]"),
@@ -3308,7 +3310,8 @@ function openDeviceEditor(device) {
         cap_ambient: number("[data-cap-ambient]"),
         cap_prog: number("[data-cap-prog]"),
       };
-      if (device.device_type !== "wiser") {
+      if (!nativeAway) payload.frost_temp = number("[data-frost-temp]");
+      if (!nativeAway && device.device_type !== "wiser") {
         payload.frost_mode = val("[data-frost-mode]")?.value || "heat";
       }
       await put(`/api/devices/${device.device_id}`, payload);

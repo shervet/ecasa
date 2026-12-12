@@ -447,7 +447,7 @@ function paintRooms() {
       Number.isFinite(summary.humidity) && summary.humidity > 0
         ? Math.round(summary.humidity)
         : null;
-    const label = modeLabel(mode, store.meta);
+    const label = summary.native_away ? "Hors gel natif" : modeLabel(mode, store.meta);
 
     // Indicateurs de liaison : modèle de planning et/ou Pronote.
     const badges = [];
@@ -497,11 +497,11 @@ function paintRooms() {
           <div class="room-target" data-goto-room="${room.id}" role="button" tabindex="0" title="Ouvrir le planning de cette pièce">
             <span class="room-target-label">Consigne</span>
             <span class="room-target-value">
-              <strong>${fmtTemp(summary.target)} °C</strong>
+              <strong>${summary.native_away ? "Clim autonome" : `${fmtTemp(summary.target)} °C`}</strong>
             </span>
             <span class="room-target-meta">
               ${advanceBadge}
-              ${summary.until
+              ${summary.native_away ? "Température gérée par la clim" : summary.until
               ? `jusqu'à ${fmtTime(summary.until)}`
               : next
                 ? (() => {
@@ -969,7 +969,7 @@ function paintOther() {
           (device) => `<div class="list-row">
             <div class="li-main">
               <div class="li-title${Number(device.enabled) === 0 ? " is-off" : ""}">${escapeHtml(device.name)}</div>
-              <div class="li-sub">${fmtTemp(device.current?.ambient)} °C · ${escapeHtml(modeLabel(device.desired?.mode || device.current?.mode, store.meta))}</div>
+              <div class="li-sub">${fmtTemp(device.current?.ambient)} °C · ${escapeHtml(device.desired?.native_away || (!device.desired && device.current?.native_away) ? "Hors gel natif" : modeLabel(device.desired?.mode || device.current?.mode, store.meta))}</div>
             </div>
             <button class="btn btn-sm" type="button" data-device="${device.device_id}">${icon("sliders", 15)} Régler</button>
           </div>`

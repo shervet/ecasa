@@ -165,7 +165,7 @@ export async function openDeviceSheet(deviceId) {
         </div>
         <div style="text-align:right">
           <div class="tiny muted">Consigne actuelle</div>
-          <div style="font-size:20px;font-weight:750">${fmtTemp(current.temp)} °C</div>
+          <div style="font-size:20px;font-weight:750">${current.native_away ? "Hors gel natif" : `${fmtTemp(current.temp)} °C`}</div>
         </div>
       </div>
       ${!isWiser && (current.fan_label || current.airflow_label)

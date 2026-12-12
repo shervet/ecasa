@@ -356,6 +356,12 @@ export function deviceName(state, deviceId) {
 }
 
 
+export function nativeAwaySupported(device) {
+  return (device?.device_type ?? "atlantic") === "atlantic"
+    && Number(device?.cap_away) > 0
+    && Number(device?.cap_away_dates) > 0;
+}
+
 export function deviceTempRange(device) {
   const isWiser = device?.device_type === 'wiser';
   const fallbackMin = isWiser ? 0 : 16;

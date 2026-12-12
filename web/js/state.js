@@ -218,7 +218,10 @@ export function roomSummary(state, room) {
     .map((d) => Number(d.current?.wiser_ambient ?? d.current?.ambient))
     .filter((value) => Number.isFinite(value) && value > -50);
   const targets = devices
-    .map((d) => (d.desired ? Number(d.desired.temp) : null))
+    .map((d) => {
+      const raw = d.desired?.temp;
+      return raw === null || raw === undefined || raw === "" ? null : Number(raw);
+    })
     .filter((value) => Number.isFinite(value));
 
   // Humidité relative : uniquement les appareils qui en exposent une (Wiser).
@@ -246,6 +249,8 @@ export function roomSummary(state, room) {
     ambient,
     humidity,
     target,
+    native_away: Boolean(primary?.desired
+      ? primary.desired.native_away : primary?.current?.native_away),
     mode: primary?.desired?.mode || primary?.current?.mode || null,
     source: primary?.source || null,
     until: primary?.until || null,
