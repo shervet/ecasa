@@ -30,6 +30,14 @@ function niceMax(value, divisions = 4) {
  * Pas des labels d'abscisses : ne garde que ceux qui tiennent reellement
  * dans la largeur disponible, avec un plancher de 3 labels affiches.
  */
+function splitLabel(label) {
+  const raw = String(label ?? "");
+  // Stats uses " || " as separator; memory ticks use "|".
+  if (raw.includes("||")) return raw.split("||").map((part) => part.trim());
+  if (raw.includes("|")) return raw.split("|").map((part) => part.trim());
+  return [raw];
+}
+
 export function computeLabelStep({
   count = 0,
   labels = [],
@@ -39,7 +47,7 @@ export function computeLabelStep({
   maxLabels = 12,
 } = {}) {
   const longest = labels.reduce(
-    (m, l) => Math.max(m, ...String(l).split("|").map((p) => p.length)),
+    (m, l) => Math.max(m, ...splitLabel(l).map((p) => p.length)),
     0
   );
   const estLabelW = Math.max(longest * primaryFont * 0.62, secondaryFont * 4) + 16;
@@ -181,12 +189,13 @@ export function lineChart({
   const textFont = primaryFont;
   const tspanFont = secondaryFont;
   const xLabel = (index, label) => {
-    const parts = String(label).split("|");
+    const parts = splitLabel(label);
     if (parts.length > 1) {
+      const [line1, line2] = parts;
       const line1Y = TOUCH ? H - M.bottom + Math.round(0.72 * primaryFont) + 4 : H - 20;
-      return `<text x="${x(index).toFixed(1)}" y="${line1Y}" text-anchor="middle" font-size="${textFont}" fill="var(--faint)">${escapeHtml(parts[0])}<tspan x="${x(index).toFixed(1)}" dy="${TOUCH ? Math.round(0.9 * secondaryFont) : 12}" font-size="${tspanFont}">${escapeHtml(parts[1])}</tspan></text>`;
+      return `<text x="${x(index).toFixed(1)}" y="${line1Y}" text-anchor="middle" font-size="${textFont}" fill="var(--faint)">${escapeHtml(line1)}<tspan x="${x(index).toFixed(1)}" dy="${TOUCH ? Math.round(0.9 * secondaryFont) : 12}" font-size="${tspanFont}">${escapeHtml(line2)}</tspan></text>`;
     }
-    return `<text x="${x(index).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="${textFont}" fill="var(--faint)">${escapeHtml(label)}</text>`;
+    return `<text x="${x(index).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="${textFont}" fill="var(--faint)">${escapeHtml(String(label ?? ""))}</text>`;
   };
 
   let xLabels = "";

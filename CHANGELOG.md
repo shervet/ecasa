@@ -26,6 +26,14 @@ projet suit le [versionnage sémantique](https://semver.org/lang/fr/).
   couvraient jusqu'? un jour de moins que demand?). `docs/api.md` est align?.
 - Service worker `ecasa-v127` (nouveaux `charts.js` et `health.js`).
 
+### Corrig?
+
+- **R?gression axe X des graphiques Statistiques.** Le refactor de `lineChart()`
+  (support `xs`/`xTicks` pour la m?moire) ne g?rait que le s?parateur `|` alors
+  que les libell?s de Statistiques utilisent ` || ` : la 2e ligne (minutes,
+  heure, mois?) ?tait tronqu?e. Le parseur accepte d?sormais `||` et `|`.
+  Service worker `ecasa-v128`.
+
 ### Ajout?
 
 - Tests `test_memory_days_window_is_rolling_not_calendar` (un relev? ? 6 j 20 h
