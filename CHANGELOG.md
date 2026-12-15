@@ -4,6 +4,34 @@ Toutes les modifications notables d'eCasa sont consignées ici. Le format
 s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.0.0/) et le
 projet suit le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [Non publi?] - 15 d?cembre 2026 - sant? : m?moire sur 7 jours glissants
+
+### Modifi?
+
+- **Graphique "M?moire eCasa" de la page Sant?.** Il ne lisait que
+  `/api/stats/memory-realtime` (60 points en m?moire vive, donc 1 h) : la
+  courbe restait bloqu?e sur la derni?re heure malgr? le filtre "7 jours"
+  du frontend. La page interroge maintenant `/api/stats/memory?days=7`,
+  aliment? par l'historique persistant (seaux de 15 min, 180 jours conserv?s),
+  avec repli sur le temps r?el quand ce magasin est encore vide (installation
+  neuve). L'axe X devient **proportionnel au temps** et ses graduations
+  s'adaptent automatiquement ? l'?tendue r?elle des donn?es : pas de 30 min,
+  puis 1 h, 2 h, 3 h, 6 h, 12 h et 24 h au-del? de quelques jours, align?s sur
+  minuit local. Libell?s `HH:MM` sur moins d'un jour, `date|heure` ensuite,
+  `jour|date` au pas quotidien. eCasa reste en Mo (axe gauche) et la RAM
+  syst?me passe en % (axe droit) : la tendance de eCasa n'est plus ?cras?e par
+  l'?chelle de la RAM totale.
+- **`/api/stats/memory?days=N`** renvoie d?sormais une vraie fen?tre glissante
+  de N x 24 h termin?e maintenant, au lieu de N dates calendaires (qui
+  couvraient jusqu'? un jour de moins que demand?). `docs/api.md` est align?.
+- Service worker `ecasa-v127` (nouveaux `charts.js` et `health.js`).
+
+### Ajout?
+
+- Tests `test_memory_days_window_is_rolling_not_calendar` (un relev? ? 6 j 20 h
+  doit ?tre conserv?, un relev? ? 7 j 2 h exclu) et
+  `test_memory_days_defaults_to_seven_and_clamps` (bornage 1-31 jours).
+
 ## [Non publié] — revue complète de l'application (26–27 novembre 2026)
 
 Revue complète du serveur, du moteur et de l'interface, suivie de la correction

@@ -4842,12 +4842,12 @@ class Handler(BaseHTTPRequestHandler):
                 rows = app.store.samples(0, datetime.min, datetime.now())
                 start = end = None
             elif range_name == "days":
-                # Fenêtre glissante : N dates calendaires consécutives,
-                # la dernière étant aujourd'hui (minuit du jour J-N+1 → now).
+                # Fenêtre GLISSANTE réelle : N × 24 h terminées maintenant
+                # (et non N dates calendaires), pour que la courbe ne
+                # contienne jamais plus de N jours d'historique et que
+                # l'échelle des abscisses reste exacte.
                 now = datetime.now()
-                start_dt = datetime.combine(
-                    (now - timedelta(days=window_days - 1)).date(), dtime.min
-                )
+                start_dt = now - timedelta(days=window_days)
                 end_dt = now
                 rows = app.store.samples(0, start_dt, end_dt)
                 start = start_dt.date().isoformat()

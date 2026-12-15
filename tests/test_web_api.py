@@ -7,7 +7,7 @@ import json
 import sys
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -344,6 +344,43 @@ class WebApiTests(_ApiTestBase):
         self.assertEqual(status, 200)
         self.assertNotIn("1", payload["links"])
         self.assertEqual(self.store.slots(room_id=1, week="A"), copied)
+
+    def test_memory_days_window_is_rolling_not_calendar(self):
+        """`days=N` couvre N x 24 h : pas N dates calendaires.
+
+        Un releve situe a 6 j 20 h est DANS la fenetre glissante de 7 jours
+        mais AVANT minuit du jour J-6 : l'ancien calcul calendaire le
+        perdait, et la courbe de la page Sante n'affichait alors qu'une
+        fraction de la semaine demandee.
+        """
+        now = datetime.now()
+        # Hors fenetre glissante (7 j 2 h) : doit rester exclu.
+        self.assertTrue(
+            self.store.add_sample(0, 50.0, 110.0, ts=now - timedelta(days=7, hours=2))
+        )
+        self.assertTrue(
+            self.store.add_sample(0, 40.0, 100.0, ts=now - timedelta(days=6, hours=20))
+        )
+        self.assertTrue(
+            self.store.add_sample(0, 55.0, 130.0, ts=now - timedelta(days=1))
+        )
+
+        status, payload = self.call("GET", "/api/stats/memory?days=7")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["range"], "days")
+        self.assertEqual(payload["days"], 7)
+        rss = {sample["rss_mb"] for sample in payload["samples"]}
+        self.assertIn(100.0, rss)
+        self.assertIn(130.0, rss)
+        self.assertNotIn(110.0, rss)
+
+    def test_memory_days_defaults_to_seven_and_clamps(self):
+        status, payload = self.call("GET", "/api/stats/memory?days=99")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["days"], 31)
+        status, payload = self.call("GET", "/api/stats/memory?range=week")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["range"], "week")
 
 
 class SchoolApiTests(_ApiTestBase):

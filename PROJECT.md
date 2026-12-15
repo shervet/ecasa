@@ -55,6 +55,7 @@ import, energy stats, logs and backup. Runs on a Raspberry Pi next to the house.
   stored brands. `ecasa/storage.py` local changes from another session (`energy-*.jsonl`
   per-month files) were discarded in favour of `origin/main` (`2c5ce2b`): they were
   incompatible with the committed `/api/energy/history` reader of `data/history/energy.jsonl`.
+- 2026-12-15: Sant? > m?moire eCasa. Le graphique lisait `/api/stats/memory-realtime` (60 points m?moire vive = 1 h) donc restait bloqu? sur la derni?re heure malgr? le filtre 7 jours. Fix: la page lit `/api/stats/memory?days=7` (historique persistant, seaux 15 min, 180 j), repli temps r?el si vide. Axe X proportionnel au temps avec graduations auto (30 min -> 1/2/3/6/12/24 h, align?es minuit local). eCasa en Mo (axe gauche), RAM syst?me en % (axe droit). `/api/stats/memory?days=N` = vraie fen?tre glissante N x 24 h (plus N dates calendaires). sw `ecasa-v127`. Tests: `test_memory_days_window_is_rolling_not_calendar`, `test_memory_days_defaults_to_seven_and_clamps`.
 - 2026-12-06: Room settings now expose a **single** toggle ("Courbe de chauffe & préchauffage
   intelligent") that writes both room flags (`heating_curve` and `preheat`) in one `PUT
   /api/rooms/{id}`. Legacy rooms with only one flag set display the toggle as on; the next

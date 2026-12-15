@@ -54,6 +54,12 @@ export function computeLabelStep({
  *   y2: true => tracé sur l'axe droit (secondes unites, ex. °C vs %)
  * unit: unite axe gauche
  * unit2: unite axe droit (par défaut egale a unit)
+ * xs: horodatages (epoch ms) alignés sur les séries. Fourni, l'axe X devient
+ *   PROPORTIONNEL AU TEMPS (les trous de mesure ne sont plus écrasés) ; absent,
+ *   les points restent régulièrement espacés (comportement historique).
+ * xTicks: [{ i, label }] libellés d'abscisse explicites (indices dans `xs`).
+ *   Fourni, `computeLabelStep()` n'est pas utilisé : l'appelant choisit la
+ *   granularité (heure, jour…) selon la fenêtre affichée.
  */
 export function lineChart({
   series = [],
@@ -66,6 +72,8 @@ export function lineChart({
   y2Min = null,
   y2Max = null,
   showPoints = false,
+  xs = null,
+  xTicks = null,
 } = {}) {
   const visible = series.filter((item) => Array.isArray(item.values) && item.values.length);
 
@@ -82,7 +90,11 @@ export function lineChart({
   }
 
   const H = height;
-  const M_right = y2Series.length ? 42 : 14;
+  // Marge droite : un second axe n'existe que si des séries `y2` sont
+  // présentes. Sur mobile/tactile la police des graduations triple (K) :
+  // sans marge élargie, les libellés « 48,2% » étaient rognés par le bord
+  // droit du SVG.
+  const M_right = y2Series.length ? (TOUCH ? 88 : 42) : 14;
   const innerW = W - M.left - M_right;
   const innerH = H - M.top - M.bottom;
 
@@ -121,7 +133,26 @@ export function lineChart({
   const unitRight = unit2 || unit;
 
   const count = Math.max(labels.length, ...visible.map((item) => item.values.length), 2);
-  const x = (index) => M.left + (innerW * index) / Math.max(1, count - 1);
+  // Axe X : par défaut indexé (points régulièrement espacés). Quand `xs` est
+  // fourni, la position suit le temps réel — indispensable sur une fenêtre
+  // glissante de plusieurs jours, où des seaux peuvent manquer (arrêt du
+  // service, redémarrage) sans devoir pour autant décaler la courbe.
+  const stamps = Array.isArray(xs)
+    ? xs.slice(0, count).map((value) => Number(value))
+    : [];
+  const firstStamp = stamps.find((value) => Number.isFinite(value));
+  const lastStamp = [...stamps].reverse().find((value) => Number.isFinite(value));
+  const timestamped =
+    Number.isFinite(firstStamp) && Number.isFinite(lastStamp) && lastStamp > firstStamp;
+  const x = timestamped
+    ? (index) => {
+        const stamp = stamps[index];
+        const ratio = Number.isFinite(stamp)
+          ? Math.min(Math.max(stamp, firstStamp), lastStamp)
+          : firstStamp;
+        return M.left + (innerW * (ratio - firstStamp)) / (lastStamp - firstStamp);
+      }
+    : (index) => M.left + (innerW * index) / Math.max(1, count - 1);
 
   const gridCount = 4;
   let grid = "";
@@ -147,29 +178,43 @@ export function lineChart({
     }
   }
 
-  const step = computeLabelStep({
-    count,
-    labels,
-    innerW,
-    primaryFont,
-    secondaryFont,
-    maxLabels: 8,
-  });
-  let xLabels = "";
-  let lastLabel = null;
-  for (let i = 0; i < count; i += step) {
-    const label = labels[i];
-    if (label === undefined) continue;
-    if (label === lastLabel) continue;
-    lastLabel = label;
+  const textFont = primaryFont;
+  const tspanFont = secondaryFont;
+  const xLabel = (index, label) => {
     const parts = String(label).split("|");
-    const textFont = primaryFont;
-    const tspanFont = secondaryFont;
     if (parts.length > 1) {
       const line1Y = TOUCH ? H - M.bottom + Math.round(0.72 * primaryFont) + 4 : H - 20;
-      xLabels += `<text x="${x(i).toFixed(1)}" y="${line1Y}" text-anchor="middle" font-size="${textFont}" fill="var(--faint)">${escapeHtml(parts[0])}<tspan x="${x(i).toFixed(1)}" dy="${TOUCH ? Math.round(0.9 * secondaryFont) : 12}" font-size="${tspanFont}">${escapeHtml(parts[1])}</tspan></text>`;
-    } else {
-      xLabels += `<text x="${x(i).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="${textFont}" fill="var(--faint)">${escapeHtml(label)}</text>`;
+      return `<text x="${x(index).toFixed(1)}" y="${line1Y}" text-anchor="middle" font-size="${textFont}" fill="var(--faint)">${escapeHtml(parts[0])}<tspan x="${x(index).toFixed(1)}" dy="${TOUCH ? Math.round(0.9 * secondaryFont) : 12}" font-size="${tspanFont}">${escapeHtml(parts[1])}</tspan></text>`;
+    }
+    return `<text x="${x(index).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="${textFont}" fill="var(--faint)">${escapeHtml(label)}</text>`;
+  };
+
+  let xLabels = "";
+  if (Array.isArray(xTicks) && xTicks.length) {
+    // Libellés choisis par l'appelant (ex. un par jour sur 7 jours glissants).
+    for (const tick of xTicks) {
+      const label = tick?.label;
+      const index = Number(tick?.i);
+      if (label === undefined || label === null || label === "") continue;
+      if (!Number.isInteger(index) || index < 0 || index >= count) continue;
+      xLabels += xLabel(index, label);
+    }
+  } else {
+    const step = computeLabelStep({
+      count,
+      labels,
+      innerW,
+      primaryFont,
+      secondaryFont,
+      maxLabels: 8,
+    });
+    let lastLabel = null;
+    for (let i = 0; i < count; i += step) {
+      const label = labels[i];
+      if (label === undefined) continue;
+      if (label === lastLabel) continue;
+      lastLabel = label;
+      xLabels += xLabel(i, label);
     }
   }
 
