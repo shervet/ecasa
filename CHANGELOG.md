@@ -32,7 +32,7 @@ projet suit le [versionnage sémantique](https://semver.org/lang/fr/).
   (support `xs`/`xTicks` pour la m?moire) ne g?rait que le s?parateur `|` alors
   que les libell?s de Statistiques utilisent ` || ` : la 2e ligne (minutes,
   heure, mois?) ?tait tronqu?e. Le parseur accepte d?sormais `||` et `|`.
-  Service worker `ecasa-v128`.
+- Service worker `ecasa-v129` (correctif rendu charts).
 
 ### Ajout?
 

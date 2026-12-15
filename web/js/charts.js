@@ -57,23 +57,20 @@ export function computeLabelStep({
 }
 
 /**
- * Courbes multi-séries.
+ * Courbes multi-series.
  * series: [{ key, label, color, values: (number|null)[], dashed?, area?, y2? }]
- *   y2: true => tracé sur l'axe droit (secondes unites, ex. °C vs %)
+ *   y2: true => trace sur l'axe droit (secondes unites, ex. degC vs %)
  * unit: unite axe gauche
- * unit2: unite axe droit (par défaut egale a unit)
- * xs: horodatages (epoch ms) alignés sur les séries. Fourni, l'axe X devient
- *   PROPORTIONNEL AU TEMPS (les trous de mesure ne sont plus écrasés) ; absent,
- *   les points restent régulièrement espacés (comportement historique).
- * xTicks: [{ i, label }] libellés d'abscisse explicites (indices dans `xs`).
- *   Fourni, `computeLabelStep()` n'est pas utilisé : l'appelant choisit la
- *   granularité (heure, jour…) selon la fenêtre affichée.
+ * unit2: unite axe droit (par defaut egale a unit)
+ * xs: horodatages (epoch ms) alignes sur les series. Fourni, l'axe X devient
+ *   proportionnel au temps (les trous ne sont plus ecrases). Absent = indexe.
+ * xTicks: [{ i, label }] libelles d'abscisse explicites (indices dans xs/labels).
  */
 export function lineChart({
   series = [],
   labels = [],
   height = 240,
-  unit = "°C",
+  unit = "?C",
   unit2 = null,
   yMin = null,
   yMax = null,
@@ -93,15 +90,11 @@ export function lineChart({
 
   if (!all1.length && !all2.length) {
     return `<div class="empty" style="padding:28px 12px">
-      <p>Aucune mesure sur cette période.</p>
+      <p>Aucune mesure sur cette p?riode.</p>
     </div>`;
   }
 
   const H = height;
-  // Marge droite : un second axe n'existe que si des séries `y2` sont
-  // présentes. Sur mobile/tactile la police des graduations triple (K) :
-  // sans marge élargie, les libellés « 48,2% » étaient rognés par le bord
-  // droit du SVG.
   const M_right = y2Series.length ? (TOUCH ? 88 : 42) : 14;
   const innerW = W - M.left - M_right;
   const innerH = H - M.top - M.bottom;
@@ -141,26 +134,27 @@ export function lineChart({
   const unitRight = unit2 || unit;
 
   const count = Math.max(labels.length, ...visible.map((item) => item.values.length), 2);
-  // Axe X : par défaut indexé (points régulièrement espacés). Quand `xs` est
-  // fourni, la position suit le temps réel — indispensable sur une fenêtre
-  // glissante de plusieurs jours, où des seaux peuvent manquer (arrêt du
-  // service, redémarrage) sans devoir pour autant décaler la courbe.
-  const stamps = Array.isArray(xs)
-    ? xs.slice(0, count).map((value) => Number(value))
-    : [];
-  const firstStamp = stamps.find((value) => Number.isFinite(value));
-  const lastStamp = [...stamps].reverse().find((value) => Number.isFinite(value));
-  const timestamped =
-    Number.isFinite(firstStamp) && Number.isFinite(lastStamp) && lastStamp > firstStamp;
-  const x = timestamped
-    ? (index) => {
-        const stamp = stamps[index];
-        const ratio = Number.isFinite(stamp)
-          ? Math.min(Math.max(stamp, firstStamp), lastStamp)
-          : firstStamp;
-        return M.left + (innerW * (ratio - firstStamp)) / (lastStamp - firstStamp);
+
+  // X position: default = evenly spaced by index (original behavior).
+  // Only use time-proportional layout when valid timestamps are provided.
+  let x = (index) => M.left + (innerW * index) / Math.max(1, count - 1);
+  if (Array.isArray(xs) && xs.length >= 2) {
+    const stamps = xs.slice(0, count).map((value) => Number(value));
+    const finite = stamps.filter((value) => Number.isFinite(value));
+    if (finite.length >= 2) {
+      const firstStamp = finite[0];
+      const lastStamp = finite[finite.length - 1];
+      if (lastStamp > firstStamp) {
+        x = (index) => {
+          const stamp = stamps[index];
+          const clamped = Number.isFinite(stamp)
+            ? Math.min(Math.max(stamp, firstStamp), lastStamp)
+            : firstStamp;
+          return M.left + (innerW * (clamped - firstStamp)) / (lastStamp - firstStamp);
+        };
       }
-    : (index) => M.left + (innerW * index) / Math.max(1, count - 1);
+    }
+  }
 
   const gridCount = 4;
   let grid = "";
@@ -200,7 +194,6 @@ export function lineChart({
 
   let xLabels = "";
   if (Array.isArray(xTicks) && xTicks.length) {
-    // Libellés choisis par l'appelant (ex. un par jour sur 7 jours glissants).
     for (const tick of xTicks) {
       const label = tick?.label;
       const index = Number(tick?.i);
@@ -263,8 +256,7 @@ export function lineChart({
     } else {
       d = `M ${drawn.map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" L ")}`;
     }
-    // Série en escalier : coins nets (miter/butt) pour un vrai step-after,
-    // sans l'arrondi de linejoin/linecap qui donnait une impression de pente.
+    // Serie en escalier : coins nets pour un vrai step-after.
     const strokeShape = item.step
       ? 'shape-rendering="crispEdges" stroke-linejoin="miter" stroke-linecap="butt"'
       : 'stroke-linejoin="round" stroke-linecap="round"';
@@ -272,7 +264,7 @@ export function lineChart({
   }
 
   return `<div class="chart-wrap">
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Graphique des températures"
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Graphique des temp?ratures"
       data-chart-left="${M.left}" data-chart-innerw="${innerW}" data-chart-count="${count}"
       data-chart-width="${W}" data-chart-height="${H}">
       ${grid}
@@ -283,14 +275,6 @@ export function lineChart({
   </div>`;
 }
 
-/**
- * Barres groupées multi-séries (une série par année).
- * series: [{ key, label, color, values: (number|null)[] }]
- * outdoor (optionnel): { label, unit, values: (number|null)[] } — courbe température, axe droit.
- * stacked (optionnel): true pour empiler les séries les unes sur les autres
- *   dans chaque barre (consommation par pièce) au lieu de les disposer côte
- *   à côte (comparaison par année).
- */
 export function barChart({
   labels = [],
   series = [],
