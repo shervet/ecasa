@@ -374,6 +374,20 @@ class WebApiTests(_ApiTestBase):
         self.assertIn(130.0, rss)
         self.assertNotIn(110.0, rss)
 
+    def test_memory_history_is_isolated_from_temperature_samples(self):
+        now = datetime.now() - timedelta(minutes=30)
+        self.store.add_sample(42, 19.5, 21.0, ts=now)
+        self.store.add_sample(0, 25.0, 128.0, ts=now)
+        self.store.flush(force=True)
+
+        status, payload = self.call("GET", "/api/stats/memory?days=7")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["device_id"], 0)
+        self.assertEqual(len(payload["samples"]), 1)
+        self.assertEqual(payload["samples"][0]["percent"], 25.0)
+        self.assertEqual(payload["samples"][0]["rss_mb"], 128.0)
+        self.assertNotIn("ambient", payload["samples"][0])
+
     def test_memory_days_defaults_to_seven_and_clamps(self):
         status, payload = self.call("GET", "/api/stats/memory?days=99")
         self.assertEqual(status, 200)

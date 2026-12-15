@@ -269,7 +269,8 @@ function toNumber(value) {
  *
  * L'historique persistant ne mémorise que le pourcentage de RAM
  * (`percent`) et le RSS de eCasa (`rss_mb`) ; les Mo réellement utilisés
- * sont donc reconstitués à partir de la RAM totale du serveur. Le relevé
+ * et les Mo disponibles sont donc reconstitués à partir de la RAM totale
+ * du serveur. Le relevé
  * temps réel, lui, fournit directement `used_mb`.
  */
 function memoryRows(memory, systemMemory) {
@@ -287,7 +288,10 @@ function memoryRows(memory, systemMemory) {
       used = (percent * totalMb) / 100;
     }
     if (rss === null && percent === null && used === null) continue;
-    rows.push({ ts, ms: ts.getTime(), percent, rss, used });
+    // MemAvailable (rather than MemFree) includes reclaimable cache, just
+    // like the server memory summary and free/htop. Never read CPU temperatures.
+    const available = totalMb !== null && used !== null ? Math.max(0, totalMb - used) : null;
+    rows.push({ ts, ms: ts.getTime(), percent, rss, used, available });
   }
   return rows.sort((a, b) => a.ms - b.ms);
 }
@@ -349,10 +353,10 @@ function memoryChartBody(memory, height, systemMemory) {
   const series = [
     { key: "rss", label: "eCasa (Mo)", color: "var(--cool)", values: rows.map((row) => row.rss) },
     {
-      key: "used",
-      label: "RAM système (%)",
+      key: "available",
+      label: "RAM disponible (Mo)",
       color: "var(--series-1)",
-      values: rows.map((row) => row.percent),
+      values: rows.map((row) => row.available),
       y2: true,
     },
   ];
@@ -371,14 +375,15 @@ function memoryChartBody(memory, height, systemMemory) {
         xTicks: ticks,
         height,
         unit: "Mo",
-        unit2: "%",
+        unit2: "Mo",
+        ariaLabel: "Mémoire eCasa et RAM disponible",
       })}
       ${chartLegend(series)}
     </div>
     <div class="kpi-grid mt-2">
       ${kpi("server", "eCasa (actuelle)", last.rss != null ? `${fmtNumber(last.rss, 1)} Mo` : "—",
         last.ts ? `relevé de ${fmtTime(last.ts)}` : "")}
-      ${kpi("memory", "RAM système (utilisée)", last.used != null ? `${fmtNumber(last.used, 0)} Mo` : "—",
+      ${kpi("memory", "RAM disponible", last.available != null ? `${fmtNumber(last.available, 0)} Mo` : "—",
         systemMemory ? `${bytes(systemMemory.used)} / ${bytes(systemMemory.total)}` : "")}
       ${kpi("history", "Relevés", fmtNumber(rows.length), windowLabel)}
     </div>`;

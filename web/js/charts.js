@@ -77,6 +77,7 @@ export function lineChart({
   y2Min = null,
   y2Max = null,
   showPoints = false,
+  ariaLabel = "Graphique des temp?ratures",
   xs = null,
   xTicks = null,
 } = {}) {
@@ -264,7 +265,7 @@ export function lineChart({
   }
 
   return `<div class="chart-wrap">
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Graphique des temp?ratures"
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeHtml(ariaLabel)}"
       data-chart-left="${M.left}" data-chart-innerw="${innerW}" data-chart-count="${count}"
       data-chart-width="${W}" data-chart-height="${H}">
       ${grid}

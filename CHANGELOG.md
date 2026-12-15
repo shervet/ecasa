@@ -4,6 +4,21 @@ Toutes les modifications notables d'eCasa sont consignées ici. Le format
 s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.0.0/) et le
 projet suit le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [Non publié] - 15 décembre 2026 - Santé : RAM disponible
+
+### Corrigé
+
+- Le graphique mémoire de Santé affiche le RSS eCasa (Mo, axe gauche) et
+  la RAM disponible de la machine (Mo, axe droit), au lieu du pourcentage
+  de RAM utilisée. L'historique reste sur 7 jours avec repli temps réel.
+  La RAM disponible est calculée depuis la RAM totale et la mémoire utilisée
+  (convention MemAvailable, cache récupérable inclus).
+- Le libellé accessible du graphique mémoire ne parle plus de températures.
+  Les graphiques de Statistiques conservent leur comportement par défaut.
+- Service worker `ecasa-v131` ; page Santé ajoutée à la coquille en cache.
+- Tests de non-régression : rendu Santé avec données CPU distinctes, repli
+  temps réel et isolation de l'API mémoire vis-à-vis des températures.
+
 ## [Non publi?] - 15 d?cembre 2026 - sant? : m?moire sur 7 jours glissants
 
 ### Modifi?
