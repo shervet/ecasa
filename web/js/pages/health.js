@@ -1,7 +1,7 @@
 // Santé : état du serveur eCasa, matériel, alimentation, services et stockage.
 
 import { get } from "../api.js";
-import { chartLegend, lineChart } from "../charts.js";
+import { attachLineTooltip, chartLegend, lineChart } from "../charts.js";
 import { icon } from "../icons.js";
 import {
   bytes,
@@ -18,9 +18,18 @@ import {
 let root = null;
 let requestId = 0;
 
-// Fenêtre glissante du graphique mémoire : 7 jours (1 à 31 acceptés par
-// l'API). Les relevés sont agrégés côté serveur en seaux de 15 minutes.
+// Fenêtres glissantes : 24 h, 7 jours ou 30 jours ; 7 jours par défaut.
+// Les relevés persistants sont agrégés en seaux de 15 minutes.
 const MEMORY_WINDOW_DAYS = 7;
+const MEMORY_PERIODS = [[1, "Jour"], [7, "Semaine"], [30, "Mois"]];
+let memoryDays = MEMORY_WINDOW_DAYS;
+let disposers = [];
+let modalRequestId = 0;
+
+function cleanupCharts() {
+  modalRequestId += 1;
+  disposers.splice(0).forEach((dispose) => dispose());
+}
 // Pas successifs des libellés d'abscisse ; le plus petit qui tient dans la
 // largeur est retenu, d'où une échelle qui s'adapte à la fenêtre réelle.
 const MEMORY_TICK_STEPS = [
@@ -31,6 +40,8 @@ const MEMORY_TICK_STEPS = [
   6 * 60 * 60 * 1000,
   12 * 60 * 60 * 1000,
   24 * 60 * 60 * 1000,
+  2 * 24 * 60 * 60 * 1000,
+  7 * 24 * 60 * 60 * 1000,
 ];
 const MEMORY_MAX_TICKS = 7;
 
@@ -63,6 +74,7 @@ export default {
 
   unmount() {
     requestId += 1;
+    cleanupCharts();
     root = null;
   },
 };
@@ -73,6 +85,7 @@ async function load() {
   if (!host) return;
 
   const id = ++requestId;
+  cleanupCharts();
   host.innerHTML = `<div class="boot" style="min-height:240px"><span class="spinner"></span><p>Chargement de la santé du serveur…</p></div>`;
 
   try {
@@ -98,24 +111,25 @@ async function load() {
 }
 
 /**
- * Charge l'historique mémoire de la fenêtre glissante (7 jours).
+ * Charge l'historique mémoire de la fenêtre glissante sélectionnée.
  *
- * `/api/stats/memory?days=7` lit l'historique persistant (seaux de 15 min,
+ * `/api/stats/memory?days=N` lit l'historique persistant (seaux de 15 min,
  * 180 jours conservés) : c'est la seule source qui couvre plusieurs jours.
  * Si ce magasin est encore vide (installation neuve, historique purgé), on
  * retombe sur le relevé minute par minute des 60 dernières minutes plutôt
  * que d'afficher une carte vide.
  */
-async function loadMemory() {
-  const history = await get(`/api/stats/memory?days=${MEMORY_WINDOW_DAYS}`).catch(() => null);
+async function loadMemory(days = memoryDays) {
+  const history = await get(`/api/stats/memory?days=${days}`).catch(() => null);
   const samples = Array.isArray(history?.samples) ? history.samples : [];
-  if (samples.length > 1) {
-    return { samples, days: MEMORY_WINDOW_DAYS, source: "history" };
+  if (samples.length) {
+    return { samples, days, requestedDays: days, source: "history" };
   }
   const realtime = await get("/api/stats/memory-realtime").catch(() => null);
   return {
     samples: Array.isArray(realtime?.samples) ? realtime.samples : [],
     days: null,
+    requestedDays: days,
     source: "realtime",
   };
 }
@@ -146,10 +160,17 @@ function paint(health, cpu, tailscale, network, memory) {
     ${tailscale ? cardTailscale(tailscale) : ""}
   `;
 
-  // Clic sur la carte mémoire → ouvre le modal avec le graphique en grand.
+  disposers.push(bindMemoryPanel(host.querySelector("[data-memory-panel]"), memory, system.memory));
+  // Only the explicit button opens the modal; taps on curves inspect samples.
   host.querySelector("[data-open-memory]")?.addEventListener("click", () => {
-    if (memory) openMemoryModal(memory, system.memory);
+    openMemoryModal(system.memory);
   });
+  const cpuXs = (cpu?.ts || []).map((ts) => new Date(ts).getTime());
+  const cpuDetails = cpuXs.map((_, i) => `<strong>${escapeHtml(fmtDateTime(cpu.ts[i]))}</strong><br>
+    Charge CPU : ${fmtNumber(cpu.load?.[i], 1)} %<br>Température CPU : ${fmtNumber(cpu.temp?.[i], 1)} °C`);
+  disposers.push(attachLineTooltip(host.querySelector("[data-cpu-chart] .chart-wrap"), {
+    xs: cpuXs, details: cpuDetails,
+  }));
 }
 
 function kpi(iconName, label, value, sub = "", cls = "") {
@@ -207,8 +228,8 @@ function cardSystem(system, cpu) {
     "Système",
     `Uptime hôte ${system.uptime != null ? uptime(system.uptime) : "—"} · CPU et température relevées toutes les 60 s`,
     "",
-    `<div style="margin-bottom:12px">
-      ${lineChart({ series, labels: ts.map((t) => fmtTime(t)), height: 220, unit: "%", unit2: "°C" })}
+    `<div data-cpu-chart style="margin-bottom:12px">
+      ${lineChart({ series, labels: ts.map((t) => fmtTime(t)), xs: ts.map((t) => new Date(t).getTime()), height: 220, unit: "%", unit2: "°C" })}
       ${chartLegend(series)}
     </div>
     <div class="kpi-grid">
@@ -232,30 +253,63 @@ function cardSystem(system, cpu) {
 
 function memorySubtitle(memory) {
   if (memory?.source === "realtime") {
-    return "Relevé toutes les 60 s · 1 h d'historique";
+    return "Historique persistant indisponible · repli temps réel (60 s, dernière heure)";
   }
   const days = memory?.days ?? MEMORY_WINDOW_DAYS;
-  return `Relevé toutes les 15 min · ${days} jours glissants`;
+  return `Moyennes par tranche de 15 min · ${days === 1 ? "24 heures glissantes" : `${days} jours glissants`}`;
+}
+
+function memoryPanelBody(memory, systemMemory, height) {
+  const days = memory?.requestedDays ?? memory?.days ?? memoryDays;
+  return `<div class="segmented" aria-label="Période de mémoire">
+    ${MEMORY_PERIODS.map(([value, label]) => `<button type="button" data-memory-days="${value}"
+      aria-pressed="${days === value}" class="${days === value ? "is-active" : ""}">${label}</button>`).join("")}
+    </div>
+    <p class="hint mt-2">${escapeHtml(memorySubtitle(memory))}</p>
+    ${memoryChartBody(memory, height, systemMemory)}`;
 }
 
 function cardMemory(memory, systemMemory) {
-  if (!memory || !Array.isArray(memory.samples) || !memory.samples.length) {
-    return cardShell(
-      "server",
-      "Mémoire eCasa",
-      "Relevé mémoire toutes les 15 min",
-      "",
-      `<p class="hint">Données de mémoire indisponibles</p>`
-    );
-  }
   return cardShell(
-    "server",
-    "Mémoire eCasa",
-    memorySubtitle(memory),
-    "",
-    memoryChartBody(memory, 420, systemMemory),
-    " data-open-memory"
+    "server", "Mémoire eCasa", "",
+    '<button class="btn btn-sm" type="button" data-open-memory>Agrandir</button>',
+    `<div data-memory-panel>${memoryPanelBody(memory, systemMemory, 420)}</div>`
   );
+}
+
+function bindMemoryPanel(panel, initialMemory, systemMemory, height = 420) {
+  if (!panel) return () => {};
+  let disposed = false;
+  let version = 0;
+  let removeTooltip = () => {};
+  function bind(memory) {
+    const rows = memoryRows(memory, systemMemory);
+    const value = (n) => n === null ? "—" : `${fmtNumber(n, 1)} Mo`;
+    removeTooltip = attachLineTooltip(panel.querySelector(".chart-wrap"), {
+      xs: rows.map((row) => row.ms),
+      details: rows.map((row) => `<strong>${escapeHtml(fmtDateTime(row.ts))}</strong><br>
+        eCasa (RSS) : ${value(row.rss)}<br>
+        RAM disponible : ${value(row.available)}<br>
+        RAM utilisée : ${value(row.used)}${row.percent !== null ? ` · ${fmtNumber(row.percent, 1)} %` : ""}`),
+    });
+    panel.querySelectorAll("[data-memory-days]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const days = Number(button.dataset.memoryDays);
+        if (!MEMORY_PERIODS.some(([n]) => n === days)) return;
+        memoryDays = days;
+        const id = ++version;
+        panel.setAttribute("aria-busy", "true");
+        const next = await loadMemory(days);
+        if (disposed || version !== id) return;
+        removeTooltip();
+        panel.innerHTML = memoryPanelBody(next, systemMemory, height);
+        panel.setAttribute("aria-busy", "false");
+        bind(next);
+      });
+    });
+  }
+  bind(initialMemory);
+  return () => { disposed = true; version += 1; removeTooltip(); };
 }
 
 function toNumber(value) {
@@ -309,7 +363,7 @@ function memoryTickLabel(date, spanMs, step) {
 /**
  * Repères de l'axe X, choisis automatiquement selon l'étendue réelle des
  * données : pas de 30 min sur une heure, puis 1 h, 2 h, 3 h, 6 h, 12 h et
- * enfin 24 h au-delà de quelques jours. Les repères sont alignés sur minuit
+ * puis 1, 2 ou 7 jours pour les fenêtres longues. Les repères sont alignés sur minuit
  * local (donc sur les jours calendaires) et rattachés au point de mesure le
  * plus proche, puisque les seaux ne tombent pas forcément pile dessus.
  */
@@ -357,7 +411,6 @@ function memoryChartBody(memory, height, systemMemory) {
       label: "RAM disponible (Mo)",
       color: "var(--series-1)",
       values: rows.map((row) => row.available),
-      y2: true,
     },
   ];
   const windowLabel = memory?.source === "realtime"
@@ -367,6 +420,7 @@ function memoryChartBody(memory, height, systemMemory) {
   // Repères explicites quand la fenêtre le permet ; sinon (un seul relevé)
   // on retombe sur les libellés indexés classiques du moteur de graphiques.
   const labels = ticks.length ? rows.map(() => "") : rows.map((row) => fmtTime(row.ts));
+  if (!rows.length) return `<p class="hint">Données de mémoire indisponibles pour cette période.</p>`;
   return `<div style="margin-top:12px">
       ${lineChart({
         series,
@@ -375,21 +429,25 @@ function memoryChartBody(memory, height, systemMemory) {
         xTicks: ticks,
         height,
         unit: "Mo",
-        unit2: "Mo",
         ariaLabel: "Mémoire eCasa et RAM disponible",
       })}
       ${chartLegend(series)}
     </div>
     <div class="kpi-grid mt-2">
-      ${kpi("server", "eCasa (actuelle)", last.rss != null ? `${fmtNumber(last.rss, 1)} Mo` : "—",
+      ${kpi("server", "eCasa (dernier relevé)", last.rss != null ? `${fmtNumber(last.rss, 1)} Mo` : "—",
         last.ts ? `relevé de ${fmtTime(last.ts)}` : "")}
       ${kpi("memory", "RAM disponible", last.available != null ? `${fmtNumber(last.available, 0)} Mo` : "—",
         systemMemory ? `${bytes(systemMemory.used)} / ${bytes(systemMemory.total)}` : "")}
       ${kpi("history", "Relevés", fmtNumber(rows.length), windowLabel)}
-    </div>`;
+    </div>
+    <p class="hint mt-2">Historique disponible : ${escapeHtml(fmtDateTime(rows[0].ts))} → ${escapeHtml(fmtDateTime(last.ts))}.
+      Touchez la courbe pour consulter un relevé. Les périodes sans relevés ne sont pas reconstituées.</p>`;
 }
 
-function openMemoryModal(memory, systemMemory) {
+async function openMemoryModal(systemMemory) {
+  const id = ++modalRequestId;
+  const memory = await loadMemory();
+  if (!root || id !== modalRequestId) return;
   const overlay = document.createElement("div");
   overlay.className = "modal-overlay";
   overlay.innerHTML = `
@@ -397,19 +455,22 @@ function openMemoryModal(memory, systemMemory) {
       <header class="modal-head">
         <div>
           <h2 class="modal-title">Mémoire eCasa</h2>
-          <p class="modal-sub">${escapeHtml(memorySubtitle(memory))}</p>
+          <p class="modal-sub">Sélectionnez une période, puis touchez un relevé pour le détailler.</p>
         </div>
         <button class="modal-close" type="button" data-modal-close aria-label="Fermer">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>
       </header>
       <div class="modal-body">
-        ${memoryChartBody(memory, 640, systemMemory)}
+        <div data-memory-panel>${memoryPanelBody(memory, systemMemory, 640)}</div>
       </div>
     </div>
   `;
   document.body.appendChild(overlay);
+  const disposePanel = bindMemoryPanel(overlay.querySelector("[data-memory-panel]"), memory, systemMemory, 640);
   const close = () => {
+    disposers = disposers.filter((dispose) => dispose !== close);
+    disposePanel();
     document.removeEventListener("keydown", onKey);
     overlay.remove();
   };
@@ -421,6 +482,7 @@ function openMemoryModal(memory, systemMemory) {
   };
   overlay.querySelector("[data-modal-close]")?.addEventListener("click", close);
   document.addEventListener("keydown", onKey);
+  disposers.push(close);
 }
 
 function cardPower(power) {

@@ -4,6 +4,31 @@ Toutes les modifications notables d'eCasa sont consignées ici. Le format
 s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.0.0/) et le
 projet suit le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [Non publié] - 15 décembre 2026 - Santé : périodes et détails mémoire
+
+### Ajouté
+
+- Sélecteur **Jour / Semaine / Mois** pour la mémoire dans Santé et sa vue
+  agrandie : fenêtres glissantes de 24 h, 7 jours et 30 jours, chargées depuis
+  l'historique persistant. Les dates réellement couvertes sont affichées ;
+  aucun relevé n'est inventé pour compléter une période incomplète.
+- Bulles sur les courbes mémoire : survol souris ou clic/appui pour épingler
+  l'horodatage, le RSS eCasa, la RAM disponible et la RAM utilisée. Le repère
+  suit le relevé réellement le plus proche dans le temps, même avec des trous.
+  Nouvel appui, clic extérieur, Échap ou défilement pour fermer.
+- Même interaction sur la courbe CPU de Santé ; bouton **Agrandir** distinct
+  pour que consulter un relevé mémoire n'ouvre plus la vue agrandie.
+
+### Modifié
+
+- **Un seul axe Y en Mo** partagé par eCasa et la RAM disponible, sans axe droit.
+- Conservation d'un historique persistant même s'il ne contient qu'un relevé ;
+  repli temps réel uniquement s'il est vide ou indisponible.
+- Service worker `ecasa-v132`.
+- Tests API des fenêtres et des sources mémoire, tests de proximité temporelle,
+  et contrôles navigateur bureau/tactile des sélecteurs, bulles, vue agrandie,
+  requêtes concurrentes et nettoyage des interactions.
+
 ## [Non publié] - 15 décembre 2026 - Santé : RAM disponible
 
 ### Corrigé

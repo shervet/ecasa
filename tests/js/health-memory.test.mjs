@@ -58,6 +58,15 @@ test("empty history falls back to actual realtime memory in MB", async () => {
   assert.doesNotMatch(html, /temp.rature|°C|\?C/i);
 });
 
+test("a single persisted sample is not discarded for the realtime fallback", async () => {
+  const { html, requests } = await renderMemory({ samples: [
+    { ts: "2026-12-15T11:00:00", percent: 25, rss_mb: 128 },
+  ] });
+  assert.ok(!requests.includes("/api/stats/memory-realtime"));
+  assert.match(html, /128[,.]0 Mo/);
+  assert.match(html, /Historique disponible/);
+});
+
 test("Statistics line charts retain their default temperature unit", () => {
   const html = lineChart({ series: [{ key: "ambient", values: [19, 21] }] });
   assert.match(html, /\?C/);

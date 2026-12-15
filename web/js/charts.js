@@ -509,9 +509,11 @@ function bindTooltipDismiss() {
   if (tooltipDismissBound) return;
   tooltipDismissBound = true;
 
-  const dismissAll = () => {
+  const dismissAll = (event) => {
     document.querySelectorAll(".chart-tooltip").forEach((tip) => {
       if (!tip.style.display || tip.style.display === "none") return;
+      if (event.type === "pointerdown" && tip.dataset.lineChart === "true"
+        && tooltipOwners.get(tip)?.contains(event.target)) return;
       tip.dispatchEvent(new Event(TOOLTIP_DISMISS));
     });
   };
@@ -711,4 +713,108 @@ export function modeBars(rows = []) {
       </div>`
     )
     .join("")}</div>`;
+}
+
+/** Nearest real sample on a time axis (not a uniformly spaced index). */
+export function nearestTimeIndex(xs, stamp) {
+  if (!xs.length) return -1;
+  let low = 0;
+  let high = xs.length - 1;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (xs[mid] < stamp) low = mid + 1;
+    else high = mid;
+  }
+  return low > 0 && stamp - xs[low - 1] <= xs[low] - stamp ? low - 1 : low;
+}
+
+/** Hover/tap details for a line chart. Returns a disposer for page/modal cleanup.
+ * xs must contain sorted timestamps, aligned with the supplied tooltip HTML.
+ */
+export function attachLineTooltip(wrap, { xs = [], details = [] } = {}) {
+  const svg = wrap?.querySelector("svg");
+  if (!svg || !xs.length) return () => {};
+  bindTooltipDismiss();
+  purgeTooltips();
+  const controller = new AbortController();
+  const { signal } = controller;
+  const tooltip = document.createElement("div");
+  tooltip.className = "chart-tooltip";
+  tooltip.dataset.lineChart = "true";
+  tooltip.setAttribute("role", "tooltip");
+  tooltip.style.position = "fixed";
+  tooltip.style.display = "none";
+  document.body.appendChild(tooltip);
+  tooltipOwners.set(tooltip, wrap);
+  let pinned = false;
+  let selected = -1;
+  const left = Number(svg.dataset.chartLeft);
+  const innerW = Number(svg.dataset.chartInnerw);
+  const width = Number(svg.dataset.chartWidth);
+  const position = (i) => left + (xs.length > 1 && xs.at(-1) > xs[0]
+    ? innerW * (xs[i] - xs[0]) / (xs.at(-1) - xs[0]) : 0);
+  const marker = document.createElementNS("http://www.w3.org/2000/svg", "line");
+  marker.setAttribute("class", "chart-marker");
+  marker.setAttribute("stroke", "var(--faint)");
+  marker.setAttribute("stroke-dasharray", "4 4");
+  marker.setAttribute("y1", "16");
+  marker.setAttribute("y2", String(Number(svg.dataset.chartHeight) - 30));
+  marker.style.display = "none";
+  svg.appendChild(marker);
+
+  function hide() {
+    pinned = false;
+    selected = -1;
+    tooltip.style.display = "none";
+    marker.style.display = "none";
+  }
+  function show(event, pin = false) {
+    const point = svg.createSVGPoint();
+    point.x = event.clientX;
+    point.y = event.clientY;
+    const matrix = svg.getScreenCTM();
+    const rect = svg.getBoundingClientRect();
+    const x = matrix ? point.matrixTransform(matrix.inverse()).x
+      : ((event.clientX - rect.left) / rect.width) * width;
+    const fraction = Math.max(0, Math.min(1, (x - left) / innerW));
+    const index = nearestTimeIndex(xs, xs[0] + fraction * (xs.at(-1) - xs[0]));
+    if (pin && pinned && index === selected) { hide(); return; }
+    pinned = pin;
+    selected = index;
+    tooltip.innerHTML = details[index] || "";
+    tooltip.style.display = "block";
+    const pad = 10;
+    const tipW = tooltip.offsetWidth || 0;
+    const tipH = tooltip.offsetHeight || 0;
+    const tipX = Math.max(pad, Math.min(event.clientX - tipW / 2, window.innerWidth - tipW - pad));
+    let tipY = event.clientY - tipH - 16;
+    if (tipY < pad) tipY = event.clientY + 18;
+    tipY = Math.max(pad, Math.min(tipY, window.innerHeight - tipH - pad));
+    tooltip.style.left = `${tipX}px`;
+    tooltip.style.top = `${tipY}px`;
+    marker.setAttribute("x1", position(index).toFixed(1));
+    marker.setAttribute("x2", position(index).toFixed(1));
+    marker.style.display = "";
+  }
+  // Shared capture-phase dismissal preserves taps inside this line chart.
+  tooltip.addEventListener(TOOLTIP_DISMISS, hide, { signal });
+  svg.addEventListener("pointermove", (event) => {
+    if (event.pointerType === "mouse" && !pinned) show(event);
+  }, { signal });
+  svg.addEventListener("pointerleave", (event) => {
+    if (event.pointerType === "mouse" && !pinned) hide();
+  }, { signal });
+  svg.addEventListener("pointerdown", (event) => {
+    if (event.button !== undefined && event.button !== 0) return;
+    show(event, true);
+  }, { signal });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") hide();
+  }, { signal });
+  return () => {
+    controller.abort();
+    tooltipOwners.delete(tooltip);
+    tooltip.remove();
+    marker.remove();
+  };
 }

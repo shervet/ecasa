@@ -34,6 +34,25 @@ class _HealthHandler(main.Handler):
         self.responses.append((status, payload))
 
 
+class MemorySamplingTests(unittest.TestCase):
+    def test_memory_sample_reads_ram_and_process_rss_not_cpu_temperature(self):
+        with main._MEMORY_HISTORY_LOCK:
+            saved = list(main._MEMORY_HISTORY)
+        try:
+            with mock.patch.object(main, "_read_memory_percent", return_value=25.0), \
+                 mock.patch.object(main, "_read_process_rss_mb", return_value=41.2), \
+                 mock.patch.object(main, "_read_memory_used_mb", return_value=256.0), \
+                 mock.patch.object(main, "_read_cpu_temp") as cpu_temp:
+                sample = main.memory_sample(datetime(2026, 12, 15, 12, 0))
+            self.assertEqual(sample["percent"], 25.0)
+            self.assertEqual(sample["rss_mb"], 41.2)
+            self.assertEqual(sample["used_mb"], 256.0)
+            cpu_temp.assert_not_called()
+        finally:
+            with main._MEMORY_HISTORY_LOCK:
+                main._MEMORY_HISTORY[:] = saved
+
+
 class HealthApiTests(unittest.TestCase):
     def setUp(self):
         self.app = SimpleNamespace(

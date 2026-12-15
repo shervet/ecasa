@@ -145,7 +145,7 @@ Le catalogue (libellés, champs, état) est exposé par `GET /api/meta` (clé
 | --- | --- | --- |
 | GET | `/api/stats?range=day|week\|month&date=…&room_id=…` | Statistiques thermiques par pièce. |
 | GET | `/api/stats/temperature?date=YYYY-MM-DD` | Température moyenne extérieure pour une date. |
-| GET | `/api/stats/memory?range=day\|week\|all\|days=N` | Historique utilisation mémoire eCasa (RAM + RSS), un seau de 15 min par point. `days=N` (1 à 31) renvoie une **fenêtre glissante réelle** de N × 24 h terminée maintenant (`start_dt = now − N jours`), avec `start`/`end` en dates. La page Santé utilise `days=7`. |
+| GET | `/api/stats/memory?days=N` | Historique utilisation mémoire eCasa (RAM + RSS), un seau de 15 min par point. `days=N` (1 à 31) renvoie une **fenêtre glissante réelle** de N × 24 h terminée maintenant (`start_dt = now − N jours`), avec `start`/`end` en dates. La page Santé propose `days=1` (Jour), `days=7` (Semaine, défaut) et `days=30` (Mois). Alternative calendaire : `range=day`, `week`, `month` ou `all`. Les points contiennent `percent` (RAM utilisée) et `rss_mb` (RSS eCasa en Mo), jamais de températures. |
 | GET | `/api/stats/memory-realtime` | Courbe mémoire temps réel (60 dernières minutes, un point par minute, en mémoire vive : perdue au redémarrage). Repli de la page Santé quand l'historique persistant est vide. |
 | GET | `/api/weather` | Météo et température extérieure. |
 | GET | `/api/weather/search?q=…` | Recherche de ville. |

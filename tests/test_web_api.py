@@ -388,6 +388,21 @@ class WebApiTests(_ApiTestBase):
         self.assertEqual(payload["samples"][0]["rss_mb"], 128.0)
         self.assertNotIn("ambient", payload["samples"][0])
 
+    def test_memory_day_week_month_windows_return_only_memory_in_window(self):
+        now = datetime.now()
+        for age, rss in [(20, 120.0), (3, 130.0), (0, 140.0)]:
+            moment = now - timedelta(days=age, hours=1)
+            self.store.add_sample(0, 25.0, rss, ts=moment)
+            self.store.add_sample(42, 19.5, 21.0, ts=moment)
+        for days, expected in [(1, [140.0]), (7, [130.0, 140.0]),
+                               (30, [120.0, 130.0, 140.0])]:
+            with self.subTest(days=days):
+                status, payload = self.call("GET", f"/api/stats/memory?days={days}")
+                self.assertEqual(status, 200)
+                self.assertEqual(payload["days"], days)
+                self.assertEqual([row["rss_mb"] for row in payload["samples"]], expected)
+                self.assertTrue(all(row["percent"] == 25.0 for row in payload["samples"]))
+
     def test_memory_days_defaults_to_seven_and_clamps(self):
         status, payload = self.call("GET", "/api/stats/memory?days=99")
         self.assertEqual(status, 200)
