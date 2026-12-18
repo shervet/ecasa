@@ -5022,6 +5022,10 @@ class Handler(BaseHTTPRequestHandler):
             # persiste sur chaque appareil Wiser ("wiser_actuator_ids").
             room_names: dict[int, str] = {}
             actuator_rooms: dict[int, int] = {}
+            # Index inverse (piece Wiser -> libelle + actionneurs) pour lister
+            # les pieces qui ne peuvent pas etre mesurees.
+            room_labels: dict[int, str] = {}
+            room_actuators: dict[int, list[int]] = {}
             engine_map = getattr(
                 getattr(self.app, "engine", None), "wiser_actuator_rooms", None
             ) or {}
@@ -5051,13 +5055,16 @@ class Handler(BaseHTTPRequestHandler):
                     # device Wiser ("Salon (Wiser)").
                     label = str(stored.get("name") or "Non attribue")
                 room_names.setdefault(wiser_room_key, label)
+                room_labels.setdefault(wiser_room_key, room_names[wiser_room_key])
                 for actuator_id in stored.get("wiser_actuator_ids") or []:
                     try:
-                        actuator_rooms.setdefault(
-                            int(actuator_id), wiser_room_key
-                        )
+                        parsed_actuator = int(actuator_id)
                     except (TypeError, ValueError):
                         continue
+                    actuator_rooms.setdefault(parsed_actuator, wiser_room_key)
+                    room_actuators.setdefault(wiser_room_key, []).append(
+                        parsed_actuator
+                    )
 
             # Piece de repli pour les lignes sans "r" (historique anterieur).
             fallback_label = None
@@ -5070,6 +5077,9 @@ class Handler(BaseHTTPRequestHandler):
             per_piece: dict[str, dict[str, dict[str, float]]] = defaultdict(
                 lambda: defaultdict(lambda: defaultdict(float))
             )
+            # Pieces Wiser qui ont au moins une ligne d'energie : elles sont
+            # mesurables, les autres seront signalees comme non mesurees.
+            rooms_with_energy: set[int] = set()
             try:
                 with open(energy_file, "r", encoding="utf-8") as f:
                     for line in f:
@@ -5086,11 +5096,14 @@ class Handler(BaseHTTPRequestHandler):
                             continue
                         wiser_room_id = rec.get("r")
                         label = None
+                        piece_room_key = None
                         if wiser_room_id is not None:
                             try:
-                                label = room_names.get(int(wiser_room_id))
+                                piece_room_key = int(wiser_room_id)
                             except (TypeError, ValueError):
-                                label = None
+                                piece_room_key = None
+                            if piece_room_key is not None:
+                                label = room_names.get(piece_room_key)
                         if label is None:
                             # Lignes ecrites avant l'ajout du champ "r" :
                             # "d" est un actionneur, jamais un identifiant de
@@ -5106,8 +5119,11 @@ class Handler(BaseHTTPRequestHandler):
                                     mapped_room = None
                                 if mapped_room is not None:
                                     label = room_names.get(mapped_room)
+                                    piece_room_key = mapped_room
                         if label is None:
                             label = fallback_label or "Non attribue"
+                        if piece_room_key is not None:
+                            rooms_with_energy.add(piece_room_key)
                         iso = day.isocalendar()
                         per_piece[label]["daily"][day.isoformat()] += value
                         per_piece[label]["weekly"][f"{iso.year}-W{iso.week:02d}"] += value
@@ -5115,6 +5131,63 @@ class Handler(BaseHTTPRequestHandler):
                         per_piece[label]["yearly"][f"{day.year:04d}"] += value
             except OSError:
                 pass
+
+            # ---------------------------------------------------------------
+            # Etat de mesure par piece : le hub Wiser publie un compteur pour
+            # chaque actionneur, mais certains ne bougent jamais (relais sans
+            # mesure reelle). Sans signalisation, ces pièces disparaissent
+            # silencieusement du graphique : on les liste explicitement.
+            #   "ok"       -> consommation enregistree ;
+            #   "stale"    -> compteur publie mais jamais variable (fige) ;
+            #   "no_meter" -> aucun compteur expose par le hub.
+            # ---------------------------------------------------------------
+            engine = getattr(self.app, "engine", None)
+            stale_by_actuator: dict[int, dict] = {}
+            if engine is not None and hasattr(engine, "wiser_stale_actuators"):
+                try:
+                    for entry in engine.wiser_stale_actuators() or []:
+                        try:
+                            stale_by_actuator[int(entry.get("id"))] = entry
+                        except (TypeError, ValueError):
+                            continue
+                except Exception:  # noqa: BLE001 - jamais bloquer la réponse
+                    stale_by_actuator = {}
+            energy_devices = set(
+                getattr(engine, "wiser_energy_devices", None) or ()
+            )
+            pieces_status: list[dict] = []
+            for wiser_room_key in sorted(room_labels):
+                actuators = sorted(set(room_actuators.get(wiser_room_key) or []))
+                stale_entry = next(
+                    (
+                        stale_by_actuator[aid]
+                        for aid in actuators
+                        if aid in stale_by_actuator
+                    ),
+                    None,
+                )
+                if stale_entry is not None:
+                    state = "stale"
+                    since = stale_entry.get("since")
+                elif wiser_room_key in rooms_with_energy:
+                    state = "ok"
+                    since = None
+                elif actuators and any(aid in energy_devices for aid in actuators):
+                    # Compteur vivant mais aucune consommation depuis le
+                    # demarrage : piece éteinte (hors gel), pas une anomaly.
+                    state = "idle"
+                    since = None
+                else:
+                    state = "no_meter"
+                    since = None
+                pieces_status.append(
+                    {
+                        "label": room_labels[wiser_room_key],
+                        "state": state,
+                        "since": since,
+                        "actuator_ids": actuators,
+                    }
+                )
 
             self._json(200, {
                 "daily": [
@@ -5155,6 +5228,10 @@ class Handler(BaseHTTPRequestHandler):
                     }
                     for label, periods in sorted(per_piece.items())
                 ],
+                # Etat de mesure de chaque piece Wiser du hub : permet a
+                # l'interface de signaler les pieces sans mesure au lieu de
+                # les taire.
+                "pieces_status": pieces_status,
             })
             return
 

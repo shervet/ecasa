@@ -115,6 +115,16 @@ automatiquement :
   vues Jour, Semaine, Mois et Année ;
 - un actionneur sans compteur (ou qui renvoie une valeur vide) est ignoré : il ne
   produit ni ligne ni faux pic ;
+- **un compteur « figé »** (le hub publie une valeur `CurrentSummationDelivered`
+  qui ne bouge jamais, par exemple un relais sans mesure réelle) ne peut jamais
+  produire de ligne : la pièce correspondante est alors listée sous le graphique
+  avec un badge **« compteur figé »** (ou **« non mesuré »** si le hub n'expose
+  aucun compteur), au lieu de disparaître sans explication. Ces actionneurs sont
+  également exposés dans `wiser_status.stale_actuators` de `/api/state` ;
+- seules les pièces **réellement en demande de chaleur** sont signalées ainsi :
+  une pièce à l'arrêt (hors gel) a normalement un compteur immobile, et l'alerter
+  serait un faux positif. Un délai d'une heure après le démarrage évite aussi
+  l'alerte prématurée juste après un redémarrage ;
 - la carte n'apparaît **que si un Hub Wiser est configuré et qu'au moins un actionneur
   renvoie une consommation**. Sans cela, elle est totalement absente de la page.
 

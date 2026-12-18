@@ -313,6 +313,93 @@ class WebApiTests(_ApiTestBase):
             },
         )
 
+    def _write_single_actuator_energy(self):
+        """Une seule pièce CONSOMME : l'actionneur 6 (Chambre Hugo)."""
+        hist = Path(self.store.history_dir)
+        hist.mkdir(parents=True, exist_ok=True)
+        records = [
+            {"d": 6, "r": 3, "t": "2026-12-17T08:00", "e": 1.0},
+            {"d": 6, "r": 3, "t": "2026-12-17T09:00", "e": 0.5},
+        ]
+        (hist / "energy.jsonl").write_text(
+            "\n".join(json.dumps(record) for record in records) + "\n",
+            encoding="utf-8",
+        )
+
+    def test_wiser_energy_history_flags_unmetered_pieces(self):
+        """Une pièce au compteur figé est listée, pas silencieusement absente."""
+        self._add_wiser_devices()
+        for device_id, ids in (
+            (9001, [1]),
+            (9002, [3]),
+            (9003, [6]),
+            (9004, [7]),
+        ):
+            self.store.update_device(device_id, {"wiser_actuator_ids": ids})
+        self.app.engine.wiser_actuator_rooms = {1: 1, 3: 2, 6: 3, 7: 4}
+        # Seul l'actionneur 6 (Chambre Hugo) a déjà varié ; les trois autres
+        # renvoient un compteur qui ne bouge jamais.
+        self.app.engine.wiser_energy_devices = {1, 3, 6, 7}
+        self.app.engine.wiser_stale_actuators = lambda: [
+            {"id": 1, "room_id": 1, "room_name": "Salon", "since": "2026-12-07T08:00:00"},
+            {"id": 3, "room_id": 2, "room_name": "Chambre", "since": "2026-12-07T08:00:00"},
+            {"id": 7, "room_id": 4, "room_name": "Bureau", "since": "2026-12-07T08:00:00"},
+        ]
+        self._write_legacy_energy()
+
+        status, payload = self.call("GET", "/api/energy/history?period=day")
+        self.assertEqual(status, 200)
+        states = {row["label"]: row["state"] for row in payload["pieces_status"]}
+        self.assertEqual(states["Chambre Hugo"], "ok")
+        self.assertEqual(states["Salon"], "stale")
+        self.assertEqual(states["Chambre"], "stale")
+        self.assertEqual(states["Bureau"], "stale")
+        salon = next(
+            row for row in payload["pieces_status"] if row["label"] == "Salon"
+        )
+        self.assertEqual(salon["actuator_ids"], [1])
+        self.assertEqual(salon["since"], "2026-12-07T08:00:00")
+
+    def test_wiser_energy_history_marks_missing_meter(self):
+        """Sans compteur exposé par le hub, la pièce est « no_meter »."""
+        self._add_wiser_devices()
+        for device_id, ids in (
+            (9001, [1]),
+            (9002, [3]),
+            (9003, [6]),
+            (9004, [7]),
+        ):
+            self.store.update_device(device_id, {"wiser_actuator_ids": ids})
+        # Aucun actionneur « vivant » hormis 6, aucun compteur figé.
+        self.app.engine.wiser_energy_devices = {6}
+        self.app.engine.wiser_stale_actuators = lambda: []
+        self._write_single_actuator_energy()
+
+        status, payload = self.call("GET", "/api/energy/history?period=day")
+        self.assertEqual(status, 200)
+        states = {row["label"]: row["state"] for row in payload["pieces_status"]}
+        self.assertEqual(states["Chambre Hugo"], "ok")
+        self.assertEqual(states["Salon"], "no_meter")
+        self.assertEqual(states["Bureau"], "no_meter")
+
+    def test_wiser_energy_history_idle_piece_with_live_meter(self):
+        """Compteur vivant mais pièce jamais chauffée : état « idle », pas une alerte."""
+        self._add_wiser_devices()
+        for device_id, ids in (
+            (9001, [1]),
+            (9003, [6]),
+        ):
+            self.store.update_device(device_id, {"wiser_actuator_ids": ids})
+        self.app.engine.wiser_energy_devices = {1, 6}
+        self.app.engine.wiser_stale_actuators = lambda: []
+        self._write_single_actuator_energy()
+
+        status, payload = self.call("GET", "/api/energy/history?period=day")
+        self.assertEqual(status, 200)
+        states = {row["label"]: row["state"] for row in payload["pieces_status"]}
+        self.assertEqual(states["Salon"], "idle")
+        self.assertEqual(states["Chambre Hugo"], "ok")
+
     def test_wiser_energy_history_uses_runtime_actuator_map(self):
         """Sans mappage persiste, la table runtime du moteur suffit."""
         self._add_wiser_devices()

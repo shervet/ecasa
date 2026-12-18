@@ -314,6 +314,19 @@ class Engine:
         # (CurrentSummationDelivered). Sert à masquer la carte de consommation
         # des statistiques quand aucun appareil ne fournit cette mesure.
         self.wiser_energy_devices: set[int] = set()
+        # Trace de vie de chaque compteur : premier relevé vu par eCasa, puis
+        # dernière variation observée. Un actionneur vu depuis longtemps dont
+        # le compteur n'a jamais bougé est « figé » : le hub publie bien une
+        # valeur, mais elle ne reflète pas la consommation réelle. Sans ce
+        # suivi, la pièce correspondante disparaîtrait silencieusement des
+        # statistiques (aucun delta => aucune ligne dans energy.jsonl).
+        self.wiser_energy_first_seen: dict[int, datetime] = {}
+        self.wiser_energy_last_change: dict[int, datetime] = {}
+        # Actionneurs dont la pièce a été observée en demande de chaleur au
+        # moins une fois depuis le démarrage. Indispensable pour ne pas
+        # confondre un compteur figé avec une pièce éteinte (hors gel), où
+        # l'immobilité du compteur est parfaitement normale.
+        self.wiser_energy_heating_seen: set[int] = set()
         self.last_poll: datetime | None = None
         self.last_error: str | None = None
         self.last_action: str | None = None
@@ -549,6 +562,19 @@ class Engine:
                         continue
                 self.wiser_actuator_rooms = actuator_rooms
 
+                # Mémorise les actionneurs dont la pièce chauffe réellement
+                # (sortie « On » ou demande > 0 côté hub) : sans cet indice,
+                # un radiateur à l'arrêt serait signalé à tort comme « figé ».
+                rooms_now = self.wiser_rooms or {}
+                for aid_val, room_val in actuator_rooms.items():
+                    room = rooms_now.get(room_val) or {}
+                    demand = room.get("demand_percent") or 0
+                    if room.get("output_on") or demand > 0:
+                        try:
+                            self.wiser_energy_heating_seen.add(int(aid_val))
+                        except (TypeError, ValueError):
+                            continue
+
                 # Version persistante : chaque appareil Wiser retient la liste
                 # de ses actionneurs, disponible des le demarrage meme si le
                 # Hub est momentanement injoignable.
@@ -593,11 +619,19 @@ class Engine:
                         # pic de consommation.
                         self.wiser_energy.pop(aid, None)
                         self.wiser_energy_prev.pop(aid, None)
+                        self.wiser_energy_first_seen.pop(aid, None)
+                        self.wiser_energy_last_change.pop(aid, None)
+                        self.wiser_energy_heating_seen.discard(aid)
                         continue
                     supported.add(int(aid))
                     energy_kwh = (raw_energy or 0) / 1000.0
                     prev = self.wiser_energy_prev.get(aid, energy_kwh)
                     delta_kwh = energy_kwh - prev
+                    # Le premier relevé ne sert que de référence (pas de delta) ;
+                    # c'est la première variation constatée qui date le compteur.
+                    self.wiser_energy_first_seen.setdefault(aid, now)
+                    if delta_kwh > 0:
+                        self.wiser_energy_last_change[aid] = now
                     if delta_kwh > 0 and hist_file is not None:
                         # Échantillon horodaté à la minute courante ; les
                         # lignes sont sommées côté API (aucun double comptage).
@@ -652,6 +686,52 @@ class Engine:
             except Exception:  # noqa: BLE001
                 pass
             self._next_prune = time.time() + 3600
+
+    def wiser_stale_actuators(
+        self, min_age_minutes: int = 60
+    ) -> list[dict]:
+        """Actionneurs Wiser dont le compteur électrique ne bouge jamais.
+
+        Le hub publie bien ``CurrentSummationDelivered`` pour ces relais, mais
+        la valeur reste identique poll après poll : eCasa n'enregistre donc
+        aucun delta et la pièce correspondante n'apparaît jamais dans la carte
+        « Consommation chauffage (Wiser) ». On les remonte explicitement
+        (``wiser_status.stale_actuators``) pour afficher un badge « compteur
+        figé » plutôt qu'une pièce silencieusement absente.
+
+        Seules les pièces déjà observées en demande de chaleur sont
+        concernées : un radiateur à l'arrêt (hors gel) a normalement un
+        compteur immobile, et l'alerter serait un faux positif.
+
+        ``min_age_minutes`` évite d'alerter juste après un redémarrage : le
+        premier relevé ne sert que de référence, il faut laisser le temps de
+        constater au moins une variation.
+        """
+        now = datetime.now()
+        min_age = max(0, int(min_age_minutes)) * 60
+        stale: list[dict] = []
+        for aid in sorted(self.wiser_energy_devices):
+            first = self.wiser_energy_first_seen.get(aid)
+            if first is None or aid in self.wiser_energy_last_change:
+                continue
+            # Pièce jamais en demande de chaleur : le compteur a raison
+            # d'être immobile (hors gel, radiateur éteint).
+            if aid not in self.wiser_energy_heating_seen:
+                continue
+            if (now - first).total_seconds() < min_age:
+                continue
+            room_id = self.wiser_actuator_rooms.get(aid)
+            room = self.wiser_rooms.get(room_id) or {}
+            stale.append(
+                {
+                    "id": int(aid),
+                    "room_id": room_id,
+                    "room_name": room.get("name"),
+                    "since": first.isoformat(timespec="seconds"),
+                    "value_kwh": round(float(self.wiser_energy.get(aid) or 0.0), 3),
+                }
+            )
+        return stale
 
     def _record_samples(self, moment: datetime | None = None) -> None:
         """Enregistre température mesurée et consigne attendue de chaque zone."""
@@ -1945,6 +2025,10 @@ class Engine:
                 # "Consommation chauffage (Wiser)" des statistiques n'est
                 # affichée que si cette liste n'est pas vide.
                 "energy_devices": sorted(self.wiser_energy_devices),
+                # Actionneurs dont le compteur est publié mais reste figé :
+                # leur pièce ne peut donc jamais apparaître dans la carte
+                # « Consommation chauffage (Wiser) » des statistiques.
+                "stale_actuators": self.wiser_stale_actuators(),
             },
             "status": {
                 "mock": self.mock,

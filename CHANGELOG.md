@@ -4,6 +4,36 @@ Toutes les modifications notables d'eCasa sont consignées ici. Le format
 s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.0.0/) et le
 projet suit le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [Non publié] - 18 décembre 2026 - Consommation Wiser : pièces non mesurées
+
+### Ajouté
+
+- `/api/energy/history` renvoie `pieces_status` : une entrée par pièce Wiser du
+  hub avec son libellé, ses actionneurs et un état — `ok` (mesurée), `stale`
+  (compteur publié mais jamais variable), `no_meter` (aucun compteur exposé) ou
+  `idle` (compteur vivant, pièce jamais chauffée).
+- `wiser_status.stale_actuators` dans `/api/state` : actionneurs dont le hub
+  publie un `CurrentSummationDelivered` qui ne bouge jamais (`id`, `room_id`,
+  `room_name`, `since`, `value_kwh`). Seules les pièces déjà observées en
+  demande de chaleur sont concernées : un radiateur à l'arrêt (hors gel) a
+  normalement un compteur immobile.
+- Sous le graphique **Consommation chauffage (Wiser)**, un badge par pièce
+  impossible à mesurer — « compteur figé depuis le … » ou « non mesuré » — avec
+  l'explication au survol. Ces pièces n'étaient auparavant que absentes du
+  graphique, sans aucun indice.
+
+### Corrigé
+
+- Une pièce dont l'actionneur Wiser ne renvoie aucune variation de compteur
+  disparaissait silencieusement des statistiques : le salon pouvait chauffer
+  pendant des jours sans jamais apparaître. La pièce est désormais signalée.
+
+### Modifié
+
+- `get_rooms()` expose `output_on` et `demand_percent` (état réel de la pièce
+  côté hub), utilisés pour distinguer compteur figé et pièce éteinte.
+- Service worker `ecasa-v133`.
+
 ## [Non publié] - 15 décembre 2026 - Santé : périodes et détails mémoire
 
 ### Ajouté

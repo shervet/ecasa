@@ -599,6 +599,12 @@ class WiserClient:
                 "mode": r.get("Mode", "Auto"),
                 "has_room_stat": stat_key is not None and stat_key in room_stats,
                 "heating_rate": r.get("HeatingRate", 0),
+                # Etat reel de la piece cote hub : la piece demande-t-elle
+                # maintenant du chaleur ? Sert a distinguer un compteur
+                # d'actionneur « figé » d'une piece simplement éteinte
+                # (hors gel) : dans le second cas, l'immobilité est normale.
+                "output_on": r.get("ControlOutputState") == "On",
+                "demand_percent": _as_int(r.get("PercentageDemand")),
             })
         return rooms
 

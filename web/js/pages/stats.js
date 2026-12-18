@@ -180,6 +180,52 @@ function wiserPerPieceSeries(payload, period, items) {
   return series.length ? series : null;
 }
 
+/**
+ * Rappel des pieces Wiser impossibles a mesurer.
+ *
+ * Le graphique ne dessine que les pieces ayant au moins une ligne dans
+ * ``energy.jsonl``. Un actionneur dont le compteur ne bouge jamais (ou dont
+ * le hub n'expose aucun compteur) ferait donc disparaître sa piece sans
+ * aucune explication : on l'affiche en badge au lieu de la taire.
+ *
+ *   "stale"    -> le hub publie un compteur, mais sa valeur ne bouge pas ;
+ *   "no_meter" -> le hub n'expose aucun compteur pour cet actionneur.
+ */
+function wiserUnmeteredNote(payload) {
+  const status = Array.isArray(payload?.pieces_status) ? payload.pieces_status : [];
+  const unmetered = status.filter(
+    (piece) => piece && (piece.state === "stale" || piece.state === "no_meter"),
+  );
+  if (!unmetered.length) return "";
+
+  const pills = unmetered
+    .map((piece) => {
+      const stale = piece.state === "stale";
+      const since = stale && piece.since ? parseDate(String(piece.since)) : null;
+      const suffix = since ? ` depuis le ${fmtDate(since)}` : "";
+      const label = stale ? "compteur figé" : "non mesuré";
+      const actuators = Array.isArray(piece.actuator_ids)
+        ? piece.actuator_ids.join(", ")
+        : "";
+      const detail = stale
+        ? `Le hub publie un compteur pour l'actionneur ${actuators}, mais sa valeur ne bouge pas.`
+        : `Le hub n'expose aucun compteur électrique pour l'actionneur ${actuators}.`;
+      return `<span class="pill ${stale ? "pill-warn" : "pill-bad"}" title="${escapeHtml(
+        detail,
+      )}">${escapeHtml(
+        piece.label || "Pièce",
+      )} · ${escapeHtml(label + suffix)}</span>`;
+    })
+    .join(" ");
+
+  return `<div class="hint mt-2">
+    <div class="row-between wrap" style="gap:6px">${pills}</div>
+    <p class="tiny muted mt-1">Ces pièces ne peuvent pas apparaître sur le
+      graphique : aucune énergie n'est mesurée pour leur actionneur Wiser.
+      À vérifier côté relais ou dans l'application Wiser.</p>
+  </div>`;
+}
+
 function paintWiserEnergy(payload) {
   const host = root?.querySelector("#energyContent");
   if (!host) return;
@@ -268,6 +314,7 @@ function paintWiserEnergy(payload) {
       ${controls}
     </div>
     ${body}
+    ${wiserUnmeteredNote(payload)}
   </div>`;
 
   // Bulle de consommation au survol / appui sur les barres, comme le

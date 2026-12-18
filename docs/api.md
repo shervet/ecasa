@@ -94,7 +94,7 @@ uniquement pour les semaines A/B déclarées « avec l'enfant ».
 | `settings` | object | Réglages globaux (moteur, Pronote, alternance, etc.). |
 | `presence` | object | Présence / absence / vacances (`reason`, `until`). |
 | `weather` | object | Température extérieure, prévision. |
-| `wiser_status` | object | `enabled`, `connected`, `rooms_count`, `energy_devices` (actionneurs avec compteur). |
+| `wiser_status` | object | `enabled`, `connected`, `rooms_count`, `energy_devices` (actionneurs avec compteur), `stale_actuators` (actionneurs dont le compteur ne bouge jamais : `id`, `room_id`, `room_name`, `since`, `value_kwh`). |
 | `status` | object | `mock`, `last_poll`, `last_error`, `last_action`, `running`. |
 | `storage` | object | `write_pending`, `write_total`, `write_size`, `write_rate`, `disk_usage`. |
 | `logs` | array | Derniers événements (type, message, ts). |
@@ -150,6 +150,7 @@ Le catalogue (libellés, champs, état) est exposé par `GET /api/meta` (clé
 | GET | `/api/weather` | Météo et température extérieure. |
 | GET | `/api/weather/search?q=…` | Recherche de ville. |
 | GET | `/api/energy?view=day\|week\|month\|year&month=…&refresh=1&as_of=1` | Consommation électrique. MyElectricalData (Enedis) ou ConsoAPI (bokup), selon `energy_provider`. |
+| GET | `/api/energy/history?period=day\|week\|month\|year` | Consommation chauffage Wiser agrégée (`daily`, `weekly`, `monthly`, `yearly`) + ventilation `per_piece` par pièce. Inclut `pieces_status` : une entrée par pièce Wiser du hub avec `label`, `actuator_ids` et `state` ∈ `ok` (mesurée), `stale` (compteur publié mais jamais variable), `no_meter` (aucun compteur exposé) ou `idle` (compteur vivant, pièce jamais chauffée). |
 | POST | `/api/energy/test` | Teste le jeton et le PDL. |
 
 ## Journal, sauvegarde, exploitation

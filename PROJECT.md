@@ -68,6 +68,21 @@ import, energy stats, logs and backup. Runs on a Raspberry Pi next to the house.
   Fix: new `Engine.wiser_actuator_rooms` (runtime) + `Device["wiser_actuator_ids"]` (persistent) enable correct backfill of legacy records via actuator→room lookup. Tests added for legacy attribution (actuator `d` → room) and device sync on poll.
 - 2026-12-08: Fixed themed button hover colors. Added `--primary-strong` and `--primary-soft` values for each predefined theme color (slate, ocean, sunrise, forest, pink) so buttons maintain visual consistency on hover instead of using default dark theme colors.
 
+- 2026-12-18: Wiser heating consumption missing for the Salon — diagnosed and
+  signalised, not a code bug. Live check (Pi + hub `192.168.8.240`): all 730
+  lines of `data/history/energy.jsonl` come from actuator **6** (Chambre Hugo);
+  actuators **1 (Salon)**, **3 (Chambre)** and **7 (Bureau)** have published a
+  `CurrentSummationDelivered` that never moves (Salon stuck at 13 409 227 for
+  11 days while the hub reported 79–83 % demand and output `On`). eCasa only
+  records positive deltas, so those rooms could never appear. Actuator→room
+  mapping and `/api/energy/history` attribution verified correct. Added:
+  `pieces_status` in `/api/energy/history` (`ok`/`stale`/`no_meter`/`idle`),
+  `wiser_status.stale_actuators` in `/api/state`, and per-room badges under the
+  Wiser chart. `get_rooms()` now exposes `output_on`/`demand_percent` so a
+  frost-protection room (counter legitimately still) is not reported. Salon
+  heating is mostly carried by the Atlantic clim, which no Wiser actuator
+  meters. Hardware follow-up remains on the user side (relay/app Wiser).
+
 ## Known issues
 - Frisquet connector is **beta**: the cloud API is unofficial and was not validated against a
   real Frisquet Connect account. Keep it disabled until tested; `Synchroniser`/`Tester` only
