@@ -77,6 +77,14 @@ c'est ce qui permet d'ajuster un week-end ou une journée de vacances sans
 déverrouiller la pièce. Seuls de vrais jours de cours (portée complète) sont
 verrouillés, plus le jour d'alternance qui reste toujours libre.
 
+**Une seule écriture par semaine** : le plan « vacances » n'est appliqué qu'une
+fois par semaine (la synchro Pronote du soir porte sur la même semaine et
+conserve alors ton planning). Tu peux donc retoucher un samedi ou une journée de
+vacances dans le Planning sans le voir réécrit la nuit suivante. La semaine
+d'après repart de zéro : le plan vacances y est de nouveau appliqué. Si tu
+changes le plan (« confort », « réduit », « absent ») en plein milieu d'une
+semaine de vacances, il ne s'appliquera qu'à la semaine suivante.
+
 ### Journée qui se termine le matin
 
 Un jour dont le dernier cours se termine avant **13:30** (mercredi type) est

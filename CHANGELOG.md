@@ -4,6 +4,22 @@ Toutes les modifications notables d'eCasa sont consignées ici. Le format
 s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.0.0/) et le
 projet suit le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [Non publié] - 19 décembre 2026 - Planning : le plan vacances n'efface plus les retours
+
+### Ajouté
+
+- `pronote_holiday_applied` (config) : trace de la semaine pour laquelle le plan
+  « vacances » a déjà été écrit. La synchro Pronote nocturne, qui porte sur la
+  même semaine, **conserve désormais le planning existant** des jours de vacances
+  au lieu de les réécrire : une retouche faite à la main dans le Planning
+  (un samedi, par exemple) survit à la synchro du soir. Une semaine différente
+  repart d'un tampon neuf et le plan vacances s'applique de nouveau.
+
+### Corrigé
+
+- Le plan « vacances » n'est plus écrit chaque nuit par-dessus les créneaux
+  modifiés à la main ; il ne l'est qu'une fois par semaine.
+
 ## [Non publié] - 19 décembre 2026 - Planning : les jours de vacances ne verrouillent plus
 
 ### Corrigé

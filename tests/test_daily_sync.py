@@ -425,6 +425,89 @@ class ImportRoomTests(unittest.TestCase):
         self.assertEqual(flags[:5], [True] * 5)
         self.assertEqual(flags[5:], [False, False])
 
+    def test_holiday_plan_is_written_once_then_manual_edits_survive(self):
+        """La synchro du soir ne doit pas effacer un samedi retouche a la main."""
+        room_id = self.room["id"]
+        config = {**CONFIG, **self.HOLIDAY_CONFIG}
+        plan_days = [
+            [{"time": "08:00", "mode": "heat", "temp": 20.0}] for _ in range(7)
+        ]
+
+        def synchronise():
+            with mock.patch.object(
+                main, "aligned_week_start", return_value=date(2026, 11, 9)
+            ), mock.patch.object(
+                main, "school_calendar_service",
+                return_value=self._holiday_calendar(date(2026, 11, 14)),
+            ), mock.patch.object(
+                main, "build_pronote_plan", return_value={"days": plan_days}
+            ):
+                main.import_pronote_weeks(
+                    self.store, config, room_id, date(2026, 11, 9), ["A"],
+                    room=True,
+                )
+
+        # Premiere synchro : le plan vacances ecrit la semaine entiere.
+        synchronise()
+        self.assertEqual(
+            config.get("pronote_holiday_applied", {}).get(f"{room_id}:A"),
+            "2026-11-09",
+        )
+
+        # L'utilisateur retouche samedi dans le Planning.
+        edited = [[] for _ in range(7)]
+        edited[5] = [{"time": "10:00", "mode": "heat", "temp": 21.5}]
+        self.store.set_slots(room_id=room_id, week="A", days=edited)
+
+        # Synchro du soir, meme semaine : samedi est conserve, lundi repart du
+        # plan Pronote (jour non concerne par les vacances).
+        synchronise()
+        slots = self.store.slots(room_id=room_id, week="A")
+        saturday = [
+            (slot["minutes"], slot["mode"], slot["temp"])
+            for slot in slots
+            if slot["weekday"] == 5
+        ]
+        monday = [
+            (slot["minutes"], slot["mode"], slot["temp"])
+            for slot in slots
+            if slot["weekday"] == 0
+        ]
+        self.assertEqual(saturday, [(600, "heat", 21.5)])
+        self.assertEqual(monday, [(480, "heat", 20.0)])
+
+    def test_new_week_applies_the_holiday_plan_again(self):
+        """Une semaine differente repart d'un tampon neuf : plan reapplique."""
+        room_id = self.room["id"]
+        config = {**CONFIG, **self.HOLIDAY_CONFIG}
+        config["pronote_holiday_applied"] = {f"{room_id}:A": "2026-11-02"}
+        plan_days = [
+            [{"time": "08:00", "mode": "heat", "temp": 20.0}] for _ in range(7)
+        ]
+        calendar = self._holiday_calendar(date(2026, 11, 14))
+        with mock.patch.object(
+            main, "aligned_week_start", return_value=date(2026, 11, 9)
+        ), mock.patch.object(
+            main, "school_calendar_service", return_value=calendar
+        ), mock.patch.object(
+            main, "build_pronote_plan", return_value={"days": plan_days}
+        ):
+            main.import_pronote_weeks(
+                self.store, config, room_id, date(2026, 11, 9), ["A"],
+                room=True,
+            )
+        self.assertEqual(
+            config["pronote_holiday_applied"][f"{room_id}:A"], "2026-11-09"
+        )
+        saturday = [
+            slot for slot in self.store.slots(room_id=room_id, week="A")
+            if slot["weekday"] == 5
+        ]
+        self.assertEqual(
+            [(slot["minutes"], slot["temp"]) for slot in saturday],
+            [(480, 20.0)],
+        )
+
     def test_weekend_without_holiday_stays_locked(self):
         """Vrai jour de cours le samedi : le verrouillage Pronote reste."""
         plan_days = [

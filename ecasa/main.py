@@ -156,6 +156,10 @@ DEFAULT_CONFIG = {
     "pronote_room_ids": [],
     # Modes gérés par Pronote ("A" et/ou "B"). Vide = les deux (legacy).
     "pronote_weeks": [],
+    # Semaines dont le plan « vacances » a déjà été écrit : {"<piece>:<semaine>":
+    # "<lundi de la semaine>"}. Une synchro ultérieure sur la même semaine
+    # conserve le planning existant au lieu d'effacer les retours faits à la main.
+    "pronote_holiday_applied": {},
     # Réglages par pièce (confort/réduit) : {"<room_id>": {"comfort_mode": "cool",
     # "comfort_temp": 24, "reduced_mode": "cool", "reduced_temp": 26}}. Les clés
     # absentes héritent des réglages globaux ci-dessus.
@@ -1904,7 +1908,10 @@ def _clean_scopes(value) -> list | None:
 
 
 def _merge_preserved_slots(
-    days: list, existing: list[dict], scopes: list | None = None
+    days: list,
+    existing: list[dict],
+    scopes: list | None = None,
+    preserve: set | None = None,
 ) -> list[list[dict]]:
     """Applique l'import Pronote jour par jour (manuel et automatique).
 
@@ -1915,6 +1922,9 @@ def _merge_preserved_slots(
       du mercredi), le reste de la journée reste éditable.
     - Jour sans cours (aucun créneau Pronote) : le planning existant est
       conservé tel quel et reste éditable.
+    - Jour « preserve » (vacances déjà appliquées une fois) : le planning
+      existant est conservé, même s'il diffère du plan imported — c'est ce
+      qui protège une retouche faite à la main pendant les vacances.
     """
     result = [list(day or []) for day in days]
     if not existing:
@@ -1940,9 +1950,15 @@ def _merge_preserved_slots(
             for slot in sorted(slots, key=lambda item: int(item["minutes"]))
         ]
 
+    preserve = preserve or set()
     for weekday in range(7):
         new_day = result[weekday]
         old_day = by_day[weekday]
+        if weekday in preserve and old_day:
+            # Jour de vacances déjà importé : on ne réécrit pas par-dessus
+            # une retouche faite à la main dans le Planning.
+            result[weekday] = convert_all(old_day)
+            continue
         if not new_day:
             result[weekday] = convert_all(old_day)
             continue
@@ -2192,13 +2208,30 @@ def import_pronote_weeks(
         # privait l'utilisateur de l'edition du week-end pendant les
         # vacances — exactement le samedi/dimanche que l'on ne peut pas
         # modifier alors qu'il n'y a pas cours.
+        #
+        # Le plan « vacances » d'une semaine n'est écrit qu'une seule fois. La
+        # synchro nocturne suivante porte sur la même semaine : sans ce garde-fou
+        # elle réécrirait chaque nuit les jours de vacances et effacerait les
+        # créneaux retouchés à la main (par exemple un samedi pendant les
+        # vacances de Noël). Une nouvelle semaine repart d'un tampon différent
+        # et le plan vacances s'applique de nouveau.
+        preserve: set[int] = set()
+        applied = config.setdefault("pronote_holiday_applied", {})
+        stamp = source_start.isoformat() if source_start is not None else None
+        if holiday_offsets and stamp:
+            marker = f"{target_id}:{target}"
+            if applied.get(marker) == stamp:
+                preserve = set(holiday_offsets)
+            else:
+                applied[marker] = stamp
+
         school_flags = [
             bool(day)
             and index not in holiday_offsets
             and (scopes is None or scopes[index][0] == "full")
             for index, day in enumerate(days)
         ]
-        days = _merge_preserved_slots(days, existing, scopes)
+        days = _merge_preserved_slots(days, existing, scopes, preserve=preserve)
         if room:
             store.set_slots(room_id=target_id, week=target, days=days)
             school_days = config.setdefault("pronote_school_days", {})
@@ -2354,6 +2387,7 @@ def run_pronote_auto_import(app, now: datetime | None = None) -> dict:
     with _config_write_lock:
         fresh = load_config(force=True)
         fresh["pronote_school_days"] = config.get("pronote_school_days") or {}
+        fresh["pronote_holiday_applied"] = config.get("pronote_holiday_applied") or {}
         _write_config_locked(fresh)
     app.store.log(
         "info",
@@ -5943,6 +5977,9 @@ class Handler(BaseHTTPRequestHandler):
                     fresh = load_config(force=True)
                     fresh["pronote_weeks"] = config.get("pronote_weeks") or []
                     fresh["pronote_school_days"] = config.get("pronote_school_days") or {}
+                    fresh["pronote_holiday_applied"] = (
+                        config.get("pronote_holiday_applied") or {}
+                    )
                     _write_config_locked(fresh)
 
             detail = ", ".join(
