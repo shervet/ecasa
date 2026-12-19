@@ -372,6 +372,67 @@ class ImportRoomTests(unittest.TestCase):
         for slot in slots:
             self.assertIn(slot.get("device_id"), (None, ""))
 
+    HOLIDAY_CONFIG = {
+        "school_zone": "A",
+        "school_holidays_enabled": True,
+        "school_holiday_plan": "comfort",
+        "school_holiday_weeks": "both",
+        "pronote_comfort_mode": "heat",
+        "pronote_comfort_temp": 20,
+        "pronote_reduced_mode": "heat",
+        "pronote_reduced_temp": 16,
+    }
+
+    def _holiday_calendar(self, from_day):
+        class FakeCalendar:
+            def ensure(self, zone, years):
+                return []
+
+            def day_info(self, day, zone):
+                if from_day is not None and day >= from_day:
+                    return {"name": "Vacances", "kind": "school"}
+                return None
+
+        return FakeCalendar()
+
+    def _import_with_plan(self, calendar, plan_days):
+        """Importe un plan Pronote fictif et renvoie les jours « cours »."""
+        room_id = self.room["id"]
+        config = {**CONFIG, **self.HOLIDAY_CONFIG}
+        with mock.patch.object(
+            main, "aligned_week_start", return_value=date(2026, 11, 9)
+        ), mock.patch.object(
+            main, "school_calendar_service", return_value=calendar
+        ), mock.patch.object(
+            main, "build_pronote_plan", return_value={"days": plan_days}
+        ):
+            main.import_pronote_weeks(
+                self.store, config, room_id, date(2026, 11, 9), ["A"],
+                room=True,
+            )
+        return config["pronote_school_days"][str(room_id)]["A"]
+
+    def test_holiday_days_are_not_locked_as_school_days(self):
+        """Vacances le week-end : samedi et dimanche restent editables."""
+        plan_days = [
+            [{"time": "08:00", "mode": "heat", "temp": 20.0}] for _ in range(7)
+        ]
+        # Semaine du 9 au 15 novembre 2026 : samedi 14 et dimanche 15 en
+        # vacances (le plan « vacances » remplit ces journees).
+        flags = self._import_with_plan(
+            self._holiday_calendar(date(2026, 11, 14)), plan_days
+        )
+        self.assertEqual(flags[:5], [True] * 5)
+        self.assertEqual(flags[5:], [False, False])
+
+    def test_weekend_without_holiday_stays_locked(self):
+        """Vrai jour de cours le samedi : le verrouillage Pronote reste."""
+        plan_days = [
+            [{"time": "08:00", "mode": "heat", "temp": 20.0}] for _ in range(7)
+        ]
+        flags = self._import_with_plan(self._holiday_calendar(None), plan_days)
+        self.assertEqual(flags, [True] * 7)
+
     def test_import_replaces_school_day_completely(self):
         # Jour avec cours : le planning existant est remplacé intégralement
         # par le planning Pronote (même règle en import manuel et auto).

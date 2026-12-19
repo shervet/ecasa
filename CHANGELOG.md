@@ -4,6 +4,23 @@ Toutes les modifications notables d'eCasa sont consignées ici. Le format
 s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.0.0/) et le
 projet suit le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [Non publié] - 19 décembre 2026 - Planning : les jours de vacances ne verrouillent plus
+
+### Corrigé
+
+- Pendant les vacances scolaires, le plan « vacances » du calendrier remplissait
+  la journée **et** la marquait comme jour de cours : la pièce liée à Pronote
+  était alors entièrement verrouillée dans le Planning, samedi et dimanche
+  compris. Ces jours ne sont plus enregistrés comme jours de cours — le plan
+  vacances s'applique toujours, mais la journée redevient éditable. Un vrai
+  jour de cours (portée complète) reste verrouillé, et le jour d'alternance
+  toujours libre.
+
+### Ajouté
+
+- Tests : `test_holiday_days_are_not_locked_as_school_days` et
+  `test_weekend_without_holiday_stays_locked`.
+
 ## [Non publié] - 18 décembre 2026 - Consommation Wiser : pièces non mesurées
 
 ### Ajouté

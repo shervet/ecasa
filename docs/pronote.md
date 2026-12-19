@@ -70,6 +70,13 @@ Le **jour d'alternance** indique le jour où l'enfant change de parent :
 Les autres jours sont importés normalement. Les créneaux non gérés par Pronote
 restent **modifiables à la main** dans le Planning : ils ne sont jamais verrouillés.
 
+**Vacances scolaires** : un jour couvert par le calendrier scolaire (zone
+renseignée dans Réglages) n'est **pas** un jour de cours. Il reçoit bien le plan
+« vacances » choisi, mais il reste **modifiable à la main** dans le Planning —
+c'est ce qui permet d'ajuster un week-end ou une journée de vacances sans
+déverrouiller la pièce. Seuls de vrais jours de cours (portée complète) sont
+verrouillés, plus le jour d'alternance qui reste toujours libre.
+
 ### Journée qui se termine le matin
 
 Un jour dont le dernier cours se termine avant **13:30** (mercredi type) est

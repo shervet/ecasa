@@ -2113,6 +2113,10 @@ def import_pronote_weeks(
         # si le type de la semaine analysée diffère : l'utilisateur choisit
         # la destination (A/B), pas une semaine alignée automatiquement.
         scopes = None
+        # Index des jours couverts par le plan « vacances » du calendrier
+        # scolaire : ce ne sont pas des jours de cours, ils ne doivent donc
+        # jamais verrouiller la pièce dans l'interface.
+        holiday_offsets: set[int] = set()
         if preview_days is not None and (
             target == preview_type or len(weeks) == 1
         ):
@@ -2141,6 +2145,9 @@ def import_pronote_weeks(
                 store, config, source_start
             )
             options["holiday_days"] = holiday_days
+            holiday_offsets = {
+                int(key) for key in (holiday_days or {}) if str(key).isdigit()
+            }
             options["holiday_names"] = holidays
             plan = build_pronote_plan(config, source_start, options)
             days = plan["days"]
@@ -2178,8 +2185,17 @@ def import_pronote_weeks(
 
         # Un jour partiellement importe (garde alternee, mercredi matin) reste
         # editable : Pronote n'en gere qu'une portion.
+        #
+        # Un jour de vacances ne l'est pas plus : le plan « vacances » du
+        # calendrier scolaire remplit aussi la journee (d'où un jour non vide
+        # et « full »), mais ce n'est pas un jour de cours. Le verrouiller
+        # privait l'utilisateur de l'edition du week-end pendant les
+        # vacances — exactement le samedi/dimanche que l'on ne peut pas
+        # modifier alors qu'il n'y a pas cours.
         school_flags = [
-            bool(day) and (scopes is None or scopes[index][0] == "full")
+            bool(day)
+            and index not in holiday_offsets
+            and (scopes is None or scopes[index][0] == "full")
             for index, day in enumerate(days)
         ]
         days = _merge_preserved_slots(days, existing, scopes)
