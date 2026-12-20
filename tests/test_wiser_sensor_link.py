@@ -9,15 +9,19 @@ affichait donc `wiser_ambient` (l'ambiance du Wiser) au lieu de sa propre sonde.
 
 from __future__ import annotations
 
+import io
+import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from ecasa import main as server  # noqa: E402
 from ecasa.atlantic import MockAtlanticClient  # noqa: E402
 from ecasa.engine import Engine, _auto_sensor_link, _is_legacy_salon_link  # noqa: E402
 from ecasa.storage import MemoryStore  # noqa: E402
@@ -122,6 +126,50 @@ class SensorLinkTests(unittest.TestCase):
         self.assertFalse(
             _is_legacy_salon_link(self.store, clim, 9004, HUB_ROOMS)
         )
+
+    # ----------------------------------------------------- enregistrement UI
+
+    def test_manual_sensor_choice_is_flagged_locked(self):
+        """PUT /api/devices/{id} avec le capteur marque le choix comme manuel."""
+        status, payload = self._put_device({"temp_sensor_device_id": 0})
+        self.assertEqual(status, 200)
+        device = payload["device"]
+        self.assertEqual(device["temp_sensor_device_id"], 0)
+        self.assertEqual(device["temp_sensor_locked"], 1)
+        self.assertEqual(self.store.device(CLIM)["temp_sensor_locked"], 1)
+
+    def test_unrelated_update_does_not_lock_the_sensor(self):
+        """Sans le capteur dans le corps, le verrou n'est pas posé."""
+        status, payload = self._put_device({"name": "Clim salon"})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["device"]["name"], "Clim salon")
+        self.assertFalse(self.store.device(CLIM).get("temp_sensor_locked"))
+
+    def _put_device(self, changes):
+        """Joue PUT /api/devices/{id} sans ouvrir de socket."""
+
+        class Handler(server.Handler):
+            def __init__(self, app, method, path, body):
+                self.server = SimpleNamespace(app=app)
+                self.client_address = ("127.0.0.1", 0)
+                self.command = method
+                self.path = path
+                self.headers = {"Content-Length": str(len(body))}
+                self.rfile = io.BytesIO(body)
+                self.wfile = io.BytesIO()
+                self.responses = []
+
+            def _json(self, status, payload):
+                self.responses.append((status, payload))
+
+        handler = Handler(
+            SimpleNamespace(store=self.store, engine=None),
+            "PUT",
+            f"/api/devices/{CLIM}",
+            json.dumps(changes).encode("utf-8"),
+        )
+        handler._api("PUT", f"/api/devices/{CLIM}")
+        return handler.responses[-1]
 
     # ------------------------------------------------------------- bout en bout
 

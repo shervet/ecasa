@@ -23,9 +23,9 @@ projet suit le [versionnage sémantique](https://semver.org/lang/fr/).
   ou « Aucun capteur dédié ») n'est plus réécrit par l'association
   automatique. Le panneau n'envoie `temp_sensor_device_id` que s'il a changé.
 - Service worker `ecasa-v134`.
-- Tests `tests/test_wiser_sensor_link.py` (10 cas : même pièce, pièce
-  différente, choix manuel, nettoyage de l'ancien lien, bout en bout via
-  `Engine.poll()`).
+- Tests `tests/test_wiser_sensor_link.py` (12 cas : même pièce, pièce
+  différente, choix manuel, nettoyage de l'ancien lien, verrou posé par
+  `PUT /api/devices`, bout en bout via `Engine.poll()`).
 
 ## [Non publié] - 19 décembre 2026 - Planning : le plan vacances n'efface plus les retours
 
