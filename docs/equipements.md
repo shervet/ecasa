@@ -54,6 +54,22 @@ Une valeur vide laisse le réglage fait sur la télécommande. Aucune écriture 
 quand l'appareil est à l'arrêt, et les deux capacités sont réécrites après un changement
 de mode (certaines télécommandes les réinitialisent).
 
+### Capteur de température d'une clim Atlantic
+
+Une clim peut afficher la température d'un **thermostat Wiser** plutôt que la
+sienne : c'est le champ *Capteur de température* de **Réglages → Appareils**
+(`temp_sensor_device_id`). eCasa propose alors automatiquement un thermostat
+Wiser **de la même pièce eCasa** ; deux pièces séparées (« Salon » avec la clim,
+« Salon wiser » avec le thermostat) gardent chacune leur relevé, sinon les deux
+cartes affichent le même nombre et on croit à deux sondes en panne.
+
+- Un choix fait à la main (une sonde, ou « Aucun capteur dédié ») est
+  **définitif** : il est marque `temp_sensor_locked` et l'association
+  automatique ne le réécrit plus.
+- Les anciennes liaisons créées par la règle « la pièce du hub dont le nom
+  contient *salon* » sont retirées au premier cycle quand le thermostat se
+  trouve dans une autre pièce eCasa.
+
 ### Absence / hors gel natif Atlantic
 
 Quand l'appareil expose les capacités `100260` (période d'absence) et `100261`

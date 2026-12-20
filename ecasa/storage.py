@@ -1061,7 +1061,8 @@ class MemoryStore:
             "cap_ambient", "cap_prog", "cap_fan", "cap_quiet", "cap_away", "cap_away_dates",
             "cap_louver", "cap_swing",
             "position", "device_type",
-            "wiser_room_id", "wiser_actuator_ids", "temp_sensor_device_id", "room_id",
+            "wiser_room_id", "wiser_actuator_ids", "temp_sensor_device_id",
+            "temp_sensor_locked", "room_id",
             "temp_min", "temp_max", "frost_temp", "frost_mode",
         )
         with self._lock:

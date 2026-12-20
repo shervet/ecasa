@@ -4,6 +4,29 @@ Toutes les modifications notables d'eCasa sont consignées ici. Le format
 s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.0.0/) et le
 projet suit le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [Non publié] - 19 décembre 2026 - Salon et Salon wiser : deux relevés distincts
+
+### Corrigé
+
+- Les pièces « Salon » (clim Atlantic) et « Salon wiser » (thermostat Wiser)
+  affichaient **exactement la même température** : l'association automatique
+  reliait la clim au thermostat Wiser dont la pièce du *hub* s'appelait
+  « Salon », sans tenir compte des pièces eCasa. La clim affichait alors
+  `wiser_ambient` au lieu de sa propre sonde (écart réel : 19,0 °C contre
+  18,5 °C). L'association est désormais **par pièce eCasa** : un thermostat
+  d'une autre pièce n'est jamais emprunté, et les liaisons héritées de
+  l'ancienne règle sont retirées au premier cycle.
+
+### Ajouté
+
+- `temp_sensor_locked` : un capteur choisi à la main dans Réglages (une sonde
+  ou « Aucun capteur dédié ») n'est plus réécrit par l'association
+  automatique. Le panneau n'envoie `temp_sensor_device_id` que s'il a changé.
+- Service worker `ecasa-v134`.
+- Tests `tests/test_wiser_sensor_link.py` (10 cas : même pièce, pièce
+  différente, choix manuel, nettoyage de l'ancien lien, bout en bout via
+  `Engine.poll()`).
+
 ## [Non publié] - 19 décembre 2026 - Planning : le plan vacances n'efface plus les retours
 
 ### Ajouté

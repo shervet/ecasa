@@ -6482,8 +6482,14 @@ class Handler(BaseHTTPRequestHandler):
 
         match = re.fullmatch(r"/api/devices/(\d+)", path)
         if match and method == "PUT":
+            body = self._body()
+            if isinstance(body, dict) and "temp_sensor_device_id" in body:
+                # Choix fait à la main dans Réglages : l'association automatique
+                # ne doit plus ré-écraser cette sélection (ni une sonde, ni
+                # « aucun capteur dédié »).
+                body = {**body, "temp_sensor_locked": True}
             try:
-                device = app.store.update_device(int(match.group(1)), self._body())
+                device = app.store.update_device(int(match.group(1)), body)
             except ValueError as err:
                 self._json(400, {"error": str(err)})
                 return

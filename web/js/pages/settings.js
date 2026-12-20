@@ -3303,13 +3303,20 @@ function openDeviceEditor(device) {
         temp_min: Number(val("[data-temp-min]")?.value || 0),
         temp_max: Number(val("[data-temp-max]")?.value || 0),
         enabled: val("[data-enabled]").checked ? 1 : 0,
-        temp_sensor_device_id: number("[data-temp-sensor]"),
         cap_mode: number("[data-cap-mode]"),
         cap_setpoint: number("[data-cap-setpoint]"),
         cap_setpoint_cool: number("[data-cap-setpoint-cool]"),
         cap_ambient: number("[data-cap-ambient]"),
         cap_prog: number("[data-cap-prog]"),
       };
+      // Le capteur n'est envoyé que s'il a changé : côté serveur, cette clé
+      // marque un choix manuel (« temp_sensor_locked ») que l'association
+      // automatique ne doit plus réécrire. L'envoyer à chaque enregistrement
+      // figerait donc un choix que l'utilisateur n'a pas fait.
+      const sensorId = number("[data-temp-sensor]");
+      if (sensorId !== Number(device.temp_sensor_device_id || 0)) {
+        payload.temp_sensor_device_id = sensorId;
+      }
       if (!nativeAway) payload.frost_temp = number("[data-frost-temp]");
       if (!nativeAway && device.device_type !== "wiser") {
         payload.frost_mode = val("[data-frost-mode]")?.value || "heat";

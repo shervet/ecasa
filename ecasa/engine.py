@@ -252,6 +252,78 @@ def _read_memory_used_mb() -> float | None:
     return None
 
 
+def _auto_sensor_link(store, device: dict) -> int | None:
+    """Identifiant de l'appareil Wiser servant de sonde de référence, ou ``None``.
+
+    Une clim Atlantic n'emprunte la température d'un thermostat Wiser que si
+    celui-ci se trouve dans **la même pièce eCasa** : deux pièces distinctes
+    (« Salon » pilotant la clim, « Salon wiser » portant le thermostat) doivent
+    chacun afficher leur propre relevé — ce sont deux sondes placées
+    dans deux endroits différents, écartées de plusieurs dixièmes de degré.
+
+    L'ancienne règle (« la pièce du hub dont le nom contient *salon* ») reliait
+    aveuglément la clim au premier thermostat Wiser appelé « Salon », y compris
+    quand l'utilisateur les avait séparés dans deux pièces.
+
+    Un choix enregistré à la main dans Réglages (``temp_sensor_locked``) n'est
+    jamais réécrit : ni une sonde choisie, ni « aucun capteur dédié ».
+    """
+    if not isinstance(device, dict):
+        return None
+    if device.get("device_type") != "atlantic":
+        return None
+    if device.get("temp_sensor_locked"):
+        return None
+    try:
+        room_id = int(device.get("room_id") or 0)
+    except (TypeError, ValueError):
+        return None
+    if room_id <= 0:
+        return None
+    for sibling in store.room_devices(room_id) or []:
+        if sibling.get("device_type") != "wiser":
+            continue
+        if sibling.get("device_id") == device.get("device_id"):
+            continue
+        return int(sibling["device_id"])
+    return None
+
+
+def _is_legacy_salon_link(store, device: dict, sensor_id: int, hub_rooms) -> bool:
+    """Vrai si `sensor_id` vient de l'ancienne règle et croise deux pièces.
+
+    L'ancienne règle reliait toute clim Atlantic au thermostat Wiser dont la
+    pièce du **hub** s'appelait « Salon », sans regarder les pièces eCasa.
+    Quand l'utilisateur a séparé les deux (« Salon » pour la clim, « Salon
+    wiser » pour le thermostat), la clim continuait d'afficher la température
+    du Wiser : les deux pièces montraient le même nombre alors que ce sont
+    deux sondes placées ailleurs.
+
+    On ne retire la liaison que dans ce cas précis : sonde = 9000 + pièce du
+    hub nommée « salon », et pièce eCasa différente de celle de la clim. Toute
+    autre liaison (choisie à la main, ou dans la même pièce) est conservée.
+    """
+    if not sensor_id:
+        return False
+    if int(device.get("room_id") or 0) <= 0:
+        return False
+    sensor = store.device(int(sensor_id))
+    if not sensor:
+        return False
+    if int(sensor.get("room_id") or 0) == int(device.get("room_id") or 0):
+        return False
+    for room in hub_rooms or []:
+        try:
+            hub_id = int(room.get("id"))
+        except (TypeError, ValueError):
+            continue
+        if "salon" not in str(room.get("name", "")).lower():
+            continue
+        if 9000 + hub_id == int(sensor_id):
+            return True
+    return False
+
+
 def device_name(device: dict, caps: dict) -> str:
     room = caps.get(154)
     for key in ("customName", "name", "longName"):
@@ -529,16 +601,31 @@ class Engine:
                         "wiser", {9000 + room_id for room_id in rooms_dict}
                     )
 
-                # Association automatique de la température du salon si présent
-                # Si un thermostat Wiser s'appelle 'Salon', on l'associe comme capteur de référence
+                # Capteur de référence d'une clim Atlantic : un thermostat
+                # Wiser de la même pièce eCasa. La liaison est calculée à
+                # chaque poll, mais seulement tant que l'utilisateur n'a pas
+                # tranché lui-même (voir _auto_sensor_link).
                 for d in self.store.devices():
-                    if d.get("device_type") == "atlantic" and not d.get("temp_sensor_device_id"):
-                        for r in rooms:
-                            if "salon" in r.get("name", "").lower():
-                                self.store.update_device(d["device_id"], {
-                                    "temp_sensor_device_id": 9000 + r["id"]
-                                })
-                                break
+                    if d.get("device_type") != "atlantic":
+                        continue
+                    current = int(d.get("temp_sensor_device_id") or 0)
+                    if current and not d.get("temp_sensor_locked"):
+                        # Liaison héritée de l'ancienne règle (« la pièce du hub
+                        # dont le nom contient salon ») : si le thermostat se
+                        # trouve dans une AUTRE pièce eCasa, la clim doit
+                        # retrouver sa propre sonde. Un choix manuel est épargné.
+                        if _is_legacy_salon_link(self.store, d, current, rooms):
+                            self.store.update_device(d["device_id"], {
+                                "temp_sensor_device_id": 0
+                            })
+                            current = 0
+                    if current:
+                        continue
+                    sensor_id = _auto_sensor_link(self.store, d)
+                    if sensor_id:
+                        self.store.update_device(d["device_id"], {
+                            "temp_sensor_device_id": sensor_id
+                        })
 
             except WiserError as err:
                 errors.append(f"Wiser : {err}")

@@ -1,6 +1,6 @@
 /* Service worker eCasa : coquille en cache, API toujours en réseau. */
 
-const VERSION = "ecasa-v133";
+const VERSION = "ecasa-v134";
 const SHELL = [
   "/",
   "/index.html",
