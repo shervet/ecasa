@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 import sys
+import tempfile
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -101,6 +102,21 @@ class FakeFetcher:
         }
 
 
+_real_build_energy = build_energy
+
+
+def build_energy(service, config: dict, **kwargs) -> dict:
+    """``build_energy()`` en forçant le rafraîchissement fournisseur.
+
+    Depuis le réglage « pas d'appel API au chargement », ``daily()`` ne
+    contacte l'API que si ``refresh=True`` (le chargement d'une page ne sert
+    que le cache disque). Les tests qui simulent une récupération
+    MyElectricalData demandent donc explicitement un refresh.
+    """
+    kwargs.setdefault("refresh", True)
+    return _real_build_energy(service, config, **kwargs)
+
+
 class ParseTests(unittest.TestCase):
     def test_enedis_wh_to_kwh(self):
         values = _parse_daily({
@@ -143,7 +159,7 @@ class ServiceTests(unittest.TestCase):
         service = EnergyService(fetcher=fetcher)
         values = service.daily(
             CONFIG["med_url"], CONFIG["med_pdl"], CONFIG["med_token"],
-            date(2024, 12, 31), date(2025, 1, 2),
+            date(2024, 12, 31), date(2025, 1, 2), refresh=True,
         )
         self.assertEqual(len(fetcher.calls), 2)
         self.assertEqual(values["2024-12-31"], 1.0)
@@ -151,14 +167,29 @@ class ServiceTests(unittest.TestCase):
         headers = fetcher.calls[0][1]
         self.assertEqual(headers["Authorization"], "secret-token")
 
-    def test_cache_avoids_second_call(self):
+    def test_disk_cache_avoids_second_call(self):
+        # Le chargement d'une page ne rappelle pas l'API : le second appel,
+        # sans refresh, est servi par le cache disque écrit lors du premier.
+        with tempfile.TemporaryDirectory() as folder:
+            fetcher = FakeFetcher()
+            service = EnergyService(
+                fetcher=fetcher, cache_path=str(Path(folder) / "energy.json")
+            )
+            service.daily("https://med.example", "12345678901234", "token",
+                          date(2024, 1, 1), date(2024, 12, 31), refresh=True)
+            values = service.daily("https://med.example", "12345678901234",
+                                   "token", date(2024, 1, 1), date(2024, 12, 31))
+            self.assertEqual(len(fetcher.calls), 1)
+            self.assertEqual(values["2024-02-10"], 20.0)
+
+    def test_no_api_call_without_refresh(self):
+        # Sans refresh et sans cache disque : aucun appel réseau, aucune donnée.
         fetcher = FakeFetcher()
         service = EnergyService(fetcher=fetcher)
-        service.daily("https://med.example", "12345678901234", "token",
-                      date(2024, 1, 1), date(2024, 12, 31))
-        service.daily("https://med.example", "12345678901234", "token",
-                      date(2024, 1, 1), date(2024, 12, 31))
-        self.assertEqual(len(fetcher.calls), 1)
+        values = service.daily("https://med.example", "12345678901234", "token",
+                               date(2024, 1, 1), date(2024, 12, 31))
+        self.assertEqual(fetcher.calls, [])
+        self.assertEqual(values, {})
 
     def test_error_is_cached_briefly(self):
         fetcher = FakeFetcher(fail={"https://med.example/daily_consumption/"
@@ -167,19 +198,19 @@ class ServiceTests(unittest.TestCase):
         service = EnergyService(fetcher=fetcher)
         with self.assertRaises(EnergyError):
             service.daily("https://med.example", "12345678901234", "token",
-                          date(2024, 1, 1), date(2024, 12, 31))
+                          date(2024, 1, 1), date(2024, 12, 31), refresh=True)
         with self.assertRaises(EnergyError):
             service.daily("https://med.example", "12345678901234", "token",
-                          date(2024, 1, 1), date(2024, 12, 31))
+                          date(2024, 1, 1), date(2024, 12, 31), refresh=True)
         self.assertEqual(len(fetcher.calls), 1)
 
     def test_cache_key_includes_token(self):
         fetcher = FakeFetcher()
         service = EnergyService(fetcher=fetcher)
         service.daily("https://med.example", "12345678901234", "token-a",
-                      date(2024, 1, 1), date(2024, 12, 31))
+                      date(2024, 1, 1), date(2024, 12, 31), refresh=True)
         service.daily("https://med.example", "12345678901234", "token-b",
-                      date(2024, 1, 1), date(2024, 12, 31))
+                      date(2024, 1, 1), date(2024, 12, 31), refresh=True)
         self.assertEqual(len(fetcher.calls), 2)
 
     def test_404_is_reported(self):
@@ -189,7 +220,7 @@ class ServiceTests(unittest.TestCase):
         service = EnergyService(fetcher=fetcher)
         with self.assertRaises(EnergyHTTPError) as ctx:
             service.daily("https://med.example", "12345678901234", "token",
-                          date(2024, 1, 1), date(2024, 12, 31))
+                          date(2024, 1, 1), date(2024, 12, 31), refresh=True)
         self.assertEqual(ctx.exception.status, 404)
         self.assertEqual(len(fetcher.calls), 1)
 
@@ -197,7 +228,7 @@ class ServiceTests(unittest.TestCase):
         fetcher = FakeFetcher(payload_format="data")
         service = EnergyService(fetcher=fetcher)
         values = service.daily("https://med.example", "12345678901234", "token",
-                               date(2024, 1, 1), date(2024, 12, 31))
+                               date(2024, 1, 1), date(2024, 12, 31), refresh=True)
         self.assertEqual(values["2024-02-10"], 20.0)
 
 
@@ -242,6 +273,27 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(tooltip["rows"][0][0]["days"], 1)
         self.assertIsNone(tooltip["rows"][0][1]["value"])       # déc. 2025 : futur
         self.assertEqual(tooltip["rows"][3][1]["value"], 6.0)   # mars 2025
+
+    def test_page_load_without_refresh_uses_disk_cache_only(self):
+        # Comportement de production : le chargement d'une page ne rappelle
+        # pas l'API. Sans cache disque, la vue renvoie « Aucune donnée » ;
+        # avec un cache prérempli, elle est servie sans aucun appel réseau.
+        service = EnergyService(fetcher=FakeFetcher())
+        payload = _real_build_energy(service, CONFIG, view="month", today=TODAY)
+        self.assertFalse(payload["ok"])
+        self.assertIn("Aucune donnée", payload["error"])
+
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder) / "energy.json"
+            warm = EnergyService(fetcher=FakeFetcher(), cache_path=str(cache))
+            _real_build_energy(warm, CONFIG, view="month", today=TODAY,
+                               refresh=True)
+            fetcher = FakeFetcher()
+            cold = EnergyService(fetcher=fetcher, cache_path=str(cache))
+            payload = _real_build_energy(cold, CONFIG, view="month", today=TODAY)
+            self.assertTrue(payload["ok"])
+            self.assertEqual(fetcher.calls, [])
+            self.assertEqual(payload["series"][1]["values"], [None, 3.0, 4.0, 6.0])
 
     def test_month_view_without_crossing_year(self):
         # Bloc entièrement dans l'année courante : pas d'année dans les
