@@ -7,6 +7,7 @@ import { devicesInRoom, store } from "../state.js";
 import { toastError } from "../toast.js";
 import {
   addDays,
+  bucketAxisTicks,
   escapeHtml,
   fmtDate,
   fmtNumber,
@@ -18,6 +19,10 @@ import {
   todayIso,
   writePref,
 } from "../utils.js";
+
+// Largeur utile réduite (téléphone) : moins de graduations sur l'axe X.
+const NARROW_CHART = typeof matchMedia === "function"
+  && matchMedia("(max-width: 900px), (pointer: coarse)").matches;
 
 const RANGES = [
   ["day", "Jour"],
@@ -537,6 +542,9 @@ function paint() {
           ${lineChart({
             series,
             labels: buckets.map((bucket) => fmtBucketLabel(bucket, range)),
+            // Graduations explicites : les seaux sont horaires (ou de 15 min),
+            // le repli automatique du moteur débitait des heures isolées.
+            xTicks: bucketAxisTicks(buckets, range, NARROW_CHART ? 5 : 8),
             height: 260,
             unit: "°C",
           })}

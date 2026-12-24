@@ -133,6 +133,61 @@ export function fmtTime(value, withSeconds = false) {
   });
 }
 
+/* ------------------------------------------------- graduations d'abscisse */
+
+/**
+ * Graduations de l'axe des abscisses des seaux de température.
+ *
+ * Les seaux de ``/api/stats`` sont horaires (semaine, mois) ou de 15 minutes
+ * (jour) : libellés un par seau, le repli automatique du moteur de graphiques
+ * en gardait un sur N et débitait des heures arbitraires (« lun. / 21h »,
+ * « 09 / 14h »…). On pose donc des repères explicites, alignés sur des bornes
+ * lisibles : une heure pile toutes les N heures en vue jour, le premier relevé
+ * du jour en vue semaine (jour de la semaine + date) et en vue mois (la date,
+ * espacée pour tenir dans la largeur).
+ *
+ * ``buckets`` : seaux tels que renvoyés par l'API (``hour``, ``quarter``,
+ * ``date``). ``range`` : ``day``, ``week`` ou ``month``. ``maxTicks`` borne le
+ * nombre de libellés affichés (largeur disponible).
+ */
+export function bucketAxisTicks(buckets, range, maxTicks = 8) {
+  if (!Array.isArray(buckets) || !buckets.length) return [];
+  const limit = Math.max(3, Number(maxTicks) || 8);
+
+  if (range === "day") {
+    const stepHours = Math.max(1, Math.ceil(24 / limit));
+    const ticks = [];
+    buckets.forEach((bucket, index) => {
+      const hour = Number(bucket && bucket.hour);
+      const quarter = Number(bucket && bucket.quarter);
+      if (!Number.isInteger(hour) || quarter !== 0 || hour % stepHours) return;
+      ticks.push({ i: index, label: `${pad2(hour)}h` });
+    });
+    return ticks;
+  }
+
+  // Semaine et mois : un repère par jour, posé sur le relevé de 00h.
+  const midnights = [];
+  buckets.forEach((bucket, index) => {
+    if (Number(bucket && bucket.hour) === 0) midnights.push(index);
+  });
+  if (!midnights.length) return [];
+
+  const step = Math.max(1, Math.ceil(midnights.length / limit));
+  const ticks = [];
+  midnights.forEach((index, position) => {
+    if (position % step) return;
+    const day = parseDate(buckets[index] && buckets[index].date);
+    if (!day) return;
+    const stamp = `${pad2(day.getDate())}/${pad2(day.getMonth() + 1)}`;
+    const weekday = range === "week"
+      ? `${WEEKDAYS_SHORT[(day.getDay() + 6) % 7]} || `
+      : "";
+    ticks.push({ i: index, label: `${weekday}${stamp}` });
+  });
+  return ticks;
+}
+
 export function fmtDateTime(value) {
   const date = parseDate(value);
   if (!date) return "—";

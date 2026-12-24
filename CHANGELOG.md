@@ -4,6 +4,33 @@ Toutes les modifications notables d'eCasa sont consignées ici. Le format
 s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.0.0/) et le
 projet suit le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [Non publié] - 24 décembre 2026 - Statistiques : axe des X des températures
+
+### Corrigé
+
+- Le graphique **Températures** de l'onglet Statistiques agrége ses mesures par
+  heure (semaine, mois) ou par quart d'heure (jour). Libellé un par seau, le
+  moteur de graphiques n'en gardait qu'un sur N pour tenir dans la largeur et
+  débitait des heures isolées : en vue semaine on lisait « lun. / 21h », en vue
+  mois « 09 / 14h », sans rapport avec la période affichée. La consommation
+  électrique, dont les seaux sont déjà bornés par jour ou par mois, était épargnée.
+
+### Ajouté
+
+- `bucketAxisTicks()` (`web/js/utils.js`) pose des graduations explicites,
+  transmises à `lineChart()` via `xTicks` :
+  - vue **jour** : une heure pile toutes les trois heures (`00h`, `03h`, …) ;
+  - vue **semaine** : un libellé par jour, jour de la semaine plus la date
+    (`lun.` au-dessus de `21/12`) ;
+  - vue **mois** : la date (`01/12`), espacée d'autant que le mois est long
+    pour rester lisible ;
+  - téléphone (`max-width: 900px` ou pointeur grossier) : cinq graduations
+    maximum au lieu de huit.
+- Tests `tests/js/stats-axis-ticks.test.mjs` (7 cas : pas d'heure isolée en
+  semaine, espacement en mois, bornes inférieure et supérieure, seaux vides ou
+  sans relevé de minuit, calendrier du dimanche).
+- Service worker `ecasa-v135`.
+
 ## [Non publié] - 19 décembre 2026 - Salon et Salon wiser : deux relevés distincts
 
 ### Corrigé
