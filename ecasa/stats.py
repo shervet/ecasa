@@ -21,6 +21,15 @@ RANGE_LABELS = {
     "month": "Mois",
 }
 
+# Vue « mois » : la courbe porte un point par mois sur une fenêtre glissante
+# (comme la consommation électrique), et non un point par jour du mois courant.
+MONTH_WINDOW = 7
+
+MONTH_SHORT = (
+    "Jan", "Fév", "Mar", "Avr", "Mai", "Juin",
+    "Juil", "Août", "Sep", "Oct", "Nov", "Déc",
+)
+
 ANNUAL_DAYS = 365
 
 
@@ -158,6 +167,34 @@ def period_bounds(range_name: str, anchor: date) -> tuple[date, date]:
     raise ValueError("Période invalide (jour, semaine ou mois attendu)")
 
 
+def _shift_month(moment: date, delta: int) -> date:
+    """Premier jour du mois décalé de ``delta`` mois (franchit les années)."""
+    index = moment.year * 12 + (moment.month - 1) + int(delta)
+    return date(index // 12, index % 12 + 1, 1)
+
+
+def month_window(anchor: date, count: int = MONTH_WINDOW) -> list[date]:
+    """Premiers jours des ``count`` mois terminés par celui de ``anchor``."""
+    total = max(1, min(int(count or MONTH_WINDOW), 24))
+    last = _shift_month(anchor, 0)
+    return [
+        _shift_month(last, -(total - 1) + offset) for offset in range(total)
+    ]
+
+
+def window_bounds(range_name: str, anchor: date) -> tuple[date, date]:
+    """Bornes incluses de la période demandée.
+
+    Identique à ``period_bounds()`` sauf en vue ``month`` : la période court
+    alors sur ``MONTH_WINDOW`` mois glissants se terminant par celui de
+    ``anchor``, pour que la courbe compare des mois entre eux.
+    """
+    if range_name == "month":
+        months = month_window(anchor)
+        return months[0], _shift_month(months[-1], 1) - timedelta(days=1)
+    return period_bounds(range_name, anchor)
+
+
 def build_stats(store, weather, room: dict, range_name: str, anchor: date,
                 config: dict) -> dict:
     """Statistiques d'une piece, agregees sur tous ses equipements."""
@@ -202,7 +239,7 @@ def build_stats(store, weather, room: dict, range_name: str, anchor: date,
     if anchor > today:
         anchor = today
 
-    start_date, end_date = period_bounds(range_name, anchor)
+    start_date, end_date = window_bounds(range_name, anchor)
     now = datetime.now()
     end_dt = min(datetime.combine(end_date, time(23, 59, 59)), now)
     start_dt = datetime.combine(start_date, time.min)
@@ -290,6 +327,15 @@ def build_stats(store, weather, room: dict, range_name: str, anchor: date,
         for value in day_values.values()
     ] if hours else []
 
+    # Vue mois : comme la consommation électrique, les mois de tête et de queue
+    # sans aucune mesure sont retirés ; un mois creux au milieu reste visible.
+    months_with_data = sum(1 for item in buckets if item["count"])
+    if range_name == "month":
+        while buckets and not buckets[0]["count"]:
+            buckets.pop(0)
+        while buckets and not buckets[-1]["count"]:
+            buckets.pop()
+
     ambient_avg = _average(all_ambient)
     setpoint_avg = _average(all_setpoint)
 
@@ -319,6 +365,7 @@ def build_stats(store, weather, room: dict, range_name: str, anchor: date,
         "setpoint_device_id": actuator_id,
         "range": range_name,
         "range_label": RANGE_LABELS[range_name],
+        "months": len(buckets) if range_name == "month" else None,
         "anchor": anchor.isoformat(),
         "start": start_date.isoformat(),
         "end": end_date.isoformat(),
@@ -337,7 +384,7 @@ def build_stats(store, weather, room: dict, range_name: str, anchor: date,
                 else None
             ),
             "samples": len(rows),
-            "buckets_with_data": sum(1 for item in buckets if item["count"]),
+            "buckets_with_data": months_with_data,
             "first_sample": first_sample,
             "last_sample": last_sample,
         },
@@ -392,23 +439,21 @@ def _buckets(range_name: str, start: date, end: date) -> list[dict]:
                 )
         return buckets
 
-    # month: hourly per day (24 × days in month)
+    # month: un seau par mois de la fenêtre glissante.
     buckets = []
-    day = start
-    while day <= end:
-        for hour in range(24):
-            label = f"{day.day:02d}/{day.month:02d} {hour:02d}h"
-            short = f"{day.day:02d} {hour:02d}h"
-            buckets.append(
-                {
-                    "key": f"{day.isoformat()}T{hour:02d}",
-                    "label": label,
-                    "short": short,
-                    "date": day.isoformat(),
-                    "hour": hour,
-                }
-            )
-        day += timedelta(days=1)
+    cursor = start
+    while cursor <= end:
+        buckets.append(
+            {
+                "key": f"{cursor.year:04d}-{cursor.month:02d}",
+                "label": f"{MONTH_SHORT[cursor.month - 1]} {cursor.year % 100:02d}",
+                "short": MONTH_SHORT[cursor.month - 1],
+                "date": cursor.isoformat(),
+                "year": cursor.year,
+                "month": cursor.month,
+            }
+        )
+        cursor = _shift_month(cursor, 1)
     return buckets
 
 
@@ -426,11 +471,12 @@ def _bucket_index(range_name: str, moment: datetime, start: date,
             return day_index * 24 + moment.hour
         return None
 
-    # month: hourly per day
-    day_index = (moment.date() - start).days
-    if 0 <= day_index < bucket_count // 24:
-        return day_index * 24 + moment.hour
-    return None
+    if range_name == "month":
+        # Un seau par mois : décalage en mois entiers depuis le mois de départ.
+        index = (moment.year - start.year) * 12 + (moment.month - start.month)
+        if 0 <= index < bucket_count:
+            return index
+        return None
 
 
 def _weather_values(weather, config: dict, start: date, end: date,
@@ -497,12 +543,32 @@ def _outside_by_bucket(range_name: str, buckets: list[dict],
                 values.append(_round(day_values.get(hour)))
         return values
 
-    # month: hourly per day
+    if range_name == "month":
+        # Moyenne des heures relevées du mois (les jours futurs n'ont pas de
+        # météo : ils restent simplement absents du dictionnaire).
+        by_month: dict[tuple[int, int], list[float]] = {}
+        for day_iso, day_values in (hours or {}).items():
+            try:
+                day = date.fromisoformat(str(day_iso))
+            except ValueError:
+                continue
+            for value in day_values.values():
+                number = _as_float(value)
+                if number is not None:
+                    by_month.setdefault((day.year, day.month), []).append(number)
+        for bucket in buckets:
+            month_values = by_month.get((bucket["year"], bucket["month"]))
+            values.append(
+                _round(_average(month_values)) if month_values else None
+            )
+        return values
+
+    # hour: une valeur horaire par seau (semaine, et tout seau horaire)
     for bucket in buckets:
         day = bucket["date"]
-        hour = bucket["hour"]
+        hour = bucket.get("hour")
         day_values = hours.get(day, {})
-        if day == today.isoformat() and hour > now.hour:
+        if day == today.isoformat() and hour is not None and hour > now.hour:
             values.append(None)
         else:
             values.append(_round(day_values.get(hour)))

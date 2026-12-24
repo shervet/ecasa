@@ -4,6 +4,35 @@ Toutes les modifications notables d'eCasa sont consignées ici. Le format
 s'inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.0.0/) et le
 projet suit le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [Non publié] - 24 décembre 2026 - Statistiques : la vue mois compare des mois
+
+### Modifié
+
+- Le graphique **Températures** en vue **mois** découpait le mois courant heure
+  par heure (744 seaux) : l'axe des X ne pouvait donc porter que des jours,
+  alors que la consommation électrique compare des mois entre eux. La vue mois
+  est désormais une **fenêtre glissante de 7 mois** terminée par le mois de la
+  date de référence, **un point par mois** (ambiance, consigne, extérieur),
+  libellés `Sep 26`, `Oct 26`… comme dans la carte Consommation.
+- Les mois de tête et de queue sans aucune mesure sont retirés de la courbe
+  (un mois creux au milieu reste visible, la trouée dit la vérité) ; le champ
+  `months` de `/api/stats` donne le nombre de mois effectivement renvoyés.
+- La navigation par flèches décale toujours la fenêtre d'un mois ; le
+  sous-titre de la carte affiche la fenêtre (`juin 26 → déc. 26`).
+- Le tableau Détail liste maintenant un mois par ligne au lieu d'une heure.
+
+### Ajouté
+
+- `month_window()` et `window_bounds()` (`ecasa/stats.py`) : bornes de la
+  fenêtre mensuelle, franchissement d'année géré (janvier remonte sur l'année
+  précédente). `period_bounds()` garde ses bornes calendaires pour les autres
+  vues.
+- Tests : `tests/test_stats.py` (fenêtre de 7 mois, franchissement d'année,
+  agrégation un point par mois avec extérieur moyenné, mois creux conservé au
+  milieu, fenêtre sans mesure) et `tests/js/stats-axis-ticks.test.mjs` (un
+  libellé par mois, espacement quand la place manque).
+- Service worker `ecasa-v136`.
+
 ## [Non publié] - 24 décembre 2026 - Statistiques : axe des X des températures
 
 ### Corrigé

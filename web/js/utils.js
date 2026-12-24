@@ -138,13 +138,13 @@ export function fmtTime(value, withSeconds = false) {
 /**
  * Graduations de l'axe des abscisses des seaux de température.
  *
- * Les seaux de ``/api/stats`` sont horaires (semaine, mois) ou de 15 minutes
- * (jour) : libellés un par seau, le repli automatique du moteur de graphiques
- * en gardait un sur N et débitait des heures arbitraires (« lun. / 21h »,
- * « 09 / 14h »…). On pose donc des repères explicites, alignés sur des bornes
- * lisibles : une heure pile toutes les N heures en vue jour, le premier relevé
- * du jour en vue semaine (jour de la semaine + date) et en vue mois (la date,
- * espacée pour tenir dans la largeur).
+ * Les seaux de ``/api/stats`` sont de 15 minutes (jour), horaires (semaine) ou
+ * mensuels (mois) : libellés un par seau, le repli automatique du moteur de
+ * graphiques en gardait un sur N et débitait des heures arbitraires (« lun. /
+ * 21h », « 09 / 14h »…). On pose donc des repères explicites, alignés sur des
+ * bornes lisibles : une heure pile toutes les N heures en vue jour, le premier
+ * relevé du jour en vue semaine (jour de la semaine + date) et le nom du mois
+ * en vue mois, espacé pour tenir dans la largeur.
  *
  * ``buckets`` : seaux tels que renvoyés par l'API (``hour``, ``quarter``,
  * ``date``). ``range`` : ``day``, ``week`` ou ``month``. ``maxTicks`` borne le
@@ -153,6 +153,19 @@ export function fmtTime(value, withSeconds = false) {
 export function bucketAxisTicks(buckets, range, maxTicks = 8) {
   if (!Array.isArray(buckets) || !buckets.length) return [];
   const limit = Math.max(3, Number(maxTicks) || 8);
+
+  if (range === "month") {
+    // Un seau = un mois : le libellé du seau porte déjà le nom du mois.
+    const every = Math.max(1, Math.ceil(buckets.length / limit));
+    const monthly = [];
+    buckets.forEach((bucket, index) => {
+      if (index % every) return;
+      const label = bucket && (bucket.label || bucket.short);
+      if (!label) return;
+      monthly.push({ i: index, label: String(label) });
+    });
+    return monthly;
+  }
 
   if (range === "day") {
     const stepHours = Math.max(1, Math.ceil(24 / limit));

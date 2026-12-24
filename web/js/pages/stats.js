@@ -542,8 +542,9 @@ function paint() {
           ${lineChart({
             series,
             labels: buckets.map((bucket) => fmtBucketLabel(bucket, range)),
-            // Graduations explicites : les seaux sont horaires (ou de 15 min),
-            // le repli automatique du moteur débitait des heures isolées.
+            // Graduations explicites : les seaux sont de 15 min (jour),
+            // horaires (semaine) ou mensuels (mois), le repli automatique du
+            // moteur débitait des heures isolées.
             xTicks: bucketAxisTicks(buckets, range, NARROW_CHART ? 5 : 8),
             height: 260,
             unit: "°C",
@@ -827,10 +828,11 @@ function periodLabel(payload) {
     const monthEnd = end.toLocaleString("fr-FR", { month: "short" });
     return `${dow} || ${dayStart} ${monthStart} − ${dayEnd} ${monthEnd}`;
   }
-  // mois et année
-  const month = start.toLocaleString("fr-FR", { month: "short" });
-  const year = start.getFullYear();
-  return `${month} || ${year}`;
+  // mois : fenêtre glissante de plusieurs mois, un point par mois
+  const options = { month: "short", year: "2-digit" };
+  const first = start.toLocaleString("fr-FR", options);
+  const last = end.toLocaleString("fr-FR", options);
+  return first === last ? first : `${first} → ${last}`;
 }
 
 /** Étiquette deux lignes pour un bucket du graphique. */
@@ -866,16 +868,8 @@ function fmtBucketLabel(bucket, range) {
     return label;
   }
   if (range === "month") {
-    // Format: "DD/MM HHh" (e.g., "06/11 14h") -> "DD/MM || HHh"
-    // short: "DD HHh" (e.g., "06 14h") -> "DD || HHh"
-    const label = bucket.short || bucket.label || "";
-    if (label.includes(" ")) {
-      const parts = label.split(" ");
-      if (parts.length === 2) {
-        return `${parts[0]} || ${parts[1]}`;
-      }
-    }
-    return label;
+    // Un seau = un mois : libellé déjà « Sep 26 », comme la consommation.
+    return bucket.label || bucket.short || "—";
   }
   return bucket.label || bucket.short || "";
 }

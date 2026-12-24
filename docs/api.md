@@ -143,7 +143,7 @@ Le catalogue (libellés, champs, état) est exposé par `GET /api/meta` (clé
 
 | Méthode | Route | Rôle |
 | --- | --- | --- |
-| GET | `/api/stats?range=day|week\|month&date=…&room_id=…` | Statistiques thermiques par pièce. |
+| GET | `/api/stats?range=day|week\|month&date=…&room_id=…` | Statistiques thermiques par pièce. Seaux : 96 de 15 min (`day`), 168 horaires (`week`), un par mois sur une fenêtre glissante de 7 mois terminée par celui de `date` (`month`, mois de tête et de queue sans mesure retirés, champ `months`). |
 | GET | `/api/stats/temperature?date=YYYY-MM-DD` | Température moyenne extérieure pour une date. |
 | GET | `/api/stats/memory?days=N` | Historique utilisation mémoire eCasa (RAM + RSS), un seau de 15 min par point. `days=N` (1 à 31) renvoie une **fenêtre glissante réelle** de N × 24 h terminée maintenant (`start_dt = now − N jours`), avec `start`/`end` en dates. La page Santé propose `days=1` (Jour), `days=7` (Semaine, défaut) et `days=30` (Mois). Alternative calendaire : `range=day`, `week`, `month` ou `all`. Les points contiennent `percent` (RAM utilisée) et `rss_mb` (RSS eCasa en Mo), jamais de températures. |
 | GET | `/api/stats/memory-realtime` | Courbe mémoire temps réel (60 dernières minutes, un point par minute, en mémoire vive : perdue au redémarrage). Repli de la page Santé quand l'historique persistant est vide. |

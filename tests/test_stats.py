@@ -12,10 +12,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from ecasa.stats import (  # noqa: E402
+    MONTH_WINDOW,
     annual_temperature,
     build_stats,
+    month_window,
     parse_anchor,
     period_bounds,
+    window_bounds,
 )
 
 
@@ -267,7 +270,31 @@ class BuildStatsTests(unittest.TestCase):
         self.assertEqual(wed_8h["outside"], 15.0)
         self.assertEqual(wed_8h["count"], 1)
 
-    def test_month_range_bucket_count(self):
+    def test_month_window_is_seven_months_ending_on_the_anchor(self):
+        # La vue mois compare des mois entre eux : fenêtre glissante de
+        # MONTH_WINDOW mois terminée par celui de la date de référence.
+        self.assertEqual(MONTH_WINDOW, 7)
+        self.assertEqual(
+            month_window(date(2026, 10, 15)),
+            [date(2026, month, 1) for month in range(4, 11)],
+        )
+        # Franchissement d'année : juin -> décembre 2026.
+        self.assertEqual(
+            window_bounds("month", date(2026, 12, 24)),
+            (date(2026, 6, 1), date(2026, 12, 31)),
+        )
+        # Janvier : la fenêtre remonte dans l'année précédente.
+        self.assertEqual(
+            window_bounds("month", date(2026, 1, 9)),
+            (date(2025, 7, 1), date(2026, 1, 31)),
+        )
+        # Les autres vues gardent leurs bornes calendaire.
+        self.assertEqual(
+            window_bounds("week", date(2026, 10, 21)),
+            period_bounds("week", date(2026, 10, 21)),
+        )
+
+    def test_month_range_buckets_are_months(self):
         stats = build_stats(
             FakeStore(ROWS),
             FakeWeather(WEATHER_HOURS),
@@ -276,11 +303,89 @@ class BuildStatsTests(unittest.TestCase):
             date(2026, 10, 15),
             CONFIG,
         )
-        self.assertEqual(stats["start"], "2026-10-01")
+        # Fenêtre avril -> octobre 2026 ; avril à septembre sans mesure sont
+        # retirés de la courbe, octobre (données) reste.
+        self.assertEqual(stats["start"], "2026-04-01")
         self.assertEqual(stats["end"], "2026-10-31")
-        # 31 days * 24 hours = 744 buckets
-        self.assertEqual(len(stats["buckets"]), 744)
+        self.assertEqual(stats["months"], 1)
+        self.assertEqual(
+            [(bucket["key"], bucket["label"]) for bucket in stats["buckets"]],
+            [("2026-10", "Oct 26")],
+        )
         self.assertEqual(stats["summary"]["samples"], 3)
+        self.assertEqual(stats["summary"]["buckets_with_data"], 1)
+
+    def test_month_range_aggregates_one_point_per_month(self):
+        rows = [
+            {"ts": "2026-09-10T08:00:00", "ambient": 18.0, "setpoint": 19.0},
+            {"ts": "2026-09-10T20:00:00", "ambient": 20.0, "setpoint": 19.0},
+            {"ts": "2026-10-05T08:00:00", "ambient": 19.5, "setpoint": 20.0},
+            {"ts": "2026-11-20T08:00:00", "ambient": 21.0, "setpoint": 20.0},
+        ]
+        weather = {
+            "2026-09-10": {8: 12.0, 20: 14.0},
+            "2026-10-05": {8: 16.0},
+            "2026-11-20": {8: 9.0, 12: 11.0},
+        }
+        stats = build_stats(
+            FakeStore(rows),
+            FakeWeather(weather),
+            make_room(),
+            "month",
+            date(2026, 11, 24),
+            CONFIG,
+        )
+        keys = [bucket["key"] for bucket in stats["buckets"]]
+        self.assertEqual(keys, ["2026-09", "2026-10", "2026-11"])
+        september, october, november = stats["buckets"]
+        # Moyenne des deux relevés de septembre, extérieur = moyenne du mois.
+        self.assertEqual(september["ambient"], 19.0)
+        self.assertEqual(september["setpoint"], 19.0)
+        self.assertEqual(september["outside"], 13.0)
+        self.assertEqual(september["count"], 2)
+        self.assertEqual(october["ambient"], 19.5)
+        self.assertEqual(october["outside"], 16.0)
+        self.assertEqual(november["ambient"], 21.0)
+        self.assertEqual(november["outside"], 10.0)
+        self.assertEqual(
+            [bucket["label"] for bucket in stats["buckets"]],
+            ["Sep 26", "Oct 26", "Nov 26"],
+        )
+
+    def test_month_keeps_empty_month_inside_the_window(self):
+        # Un mois creux entre deux mois relevés ne disparaît pas : la courbe
+        # montre la trouée au lieu de raccourcir la fenêtre.
+        rows = [
+            {"ts": "2026-09-10T08:00:00", "ambient": 18.0, "setpoint": 19.0},
+            {"ts": "2026-11-20T08:00:00", "ambient": 21.0, "setpoint": 20.0},
+        ]
+        stats = build_stats(
+            FakeStore(rows),
+            FakeWeather({}),
+            make_room(),
+            "month",
+            date(2026, 11, 24),
+            CONFIG,
+        )
+        self.assertEqual(
+            [bucket["key"] for bucket in stats["buckets"]],
+            ["2026-09", "2026-10", "2026-11"],
+        )
+        self.assertIsNone(stats["buckets"][1]["ambient"])
+        self.assertEqual(stats["summary"]["buckets_with_data"], 2)
+
+    def test_month_without_any_sample_has_no_bucket(self):
+        stats = build_stats(
+            FakeStore([]),
+            FakeWeather({}),
+            make_room(),
+            "month",
+            date(2026, 10, 15),
+            CONFIG,
+        )
+        self.assertEqual(stats["buckets"], [])
+        self.assertEqual(stats["months"], 0)
+        self.assertEqual(stats["summary"]["buckets_with_data"], 0)
 
     def test_weather_disabled(self):
         config = dict(CONFIG, weather_enabled=False)
